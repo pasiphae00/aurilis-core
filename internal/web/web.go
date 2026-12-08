@@ -19,11 +19,14 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pasiphae00/aurilis/internal/control"
+	"github.com/pasiphae00/aurilis/internal/peercred"
 )
 
 // Line is one thing said in the conversation, as the owner saw it.
@@ -67,48 +70,140 @@ type Backend interface {
 // Server serves the surface.
 type Server struct {
 	Backend Backend
-	ID      Identifier
+	Devices *Devices
 	Log     *slog.Logger
+	// URL is how the owner reaches the surface, "https://aurilis.example.com". Sign-in
+	// links are built from it, and cookies are HTTPS-only when it is.
+	URL string
 	// Hosts are the Host values a request may carry. Anything else is refused: a hostile
 	// DNS name pointed at this address would otherwise make a browser treat the daemon as
 	// that site's own origin.
 	Hosts []string
-	// Allow are the logins served.
+	// ProxyUID is the local user the reverse proxy runs as, when serving on a unix socket.
+	ProxyUID uint32
+	// Allow, if not empty, also requires the caller to be one of these Tailscale logins:
+	// a second lock for a server that is on a tailnet. ID answers who a caller is.
 	Allow []string
+	ID    Identifier
+
+	mu     sync.Mutex
+	misses []time.Time // recent failed sign-ins
 }
 
 const (
 	maxBody  = 256 << 10
 	turnTime = 10 * time.Minute
 	shown    = 100 // transcript lines on the chat page
+	// maxMisses failed sign-ins a minute, from anyone, before sign-in pauses. A link is
+	// 256 random bits, so this is about noise, not about guessing.
+	maxMisses = 20
 )
 
-type loginKey struct{}
+type deviceKey struct{}
+
+// peer is who is on the other end of a unix-socket connection.
+type peer struct {
+	uid uint32
+	ok  bool
+}
+
+type peerKey struct{}
+
+// network applies the checks that come before sign-in: that a unix-socket connection is
+// really the reverse proxy, and, if configured, that the caller is an allowed login.
+func (s *Server) network(r *http.Request, allow map[string]bool) (from string, err error) {
+	from, _, _ = net.SplitHostPort(r.RemoteAddr)
+	if p, unix := r.Context().Value(peerKey{}).(peer); unix {
+		// Any local user can open the socket. Only the proxy's own user, by the
+		// kernel's word, is served, and only it is believed about the caller's address.
+		if !p.ok || p.uid != s.ProxyUID {
+			return "local", errors.New("web: the connection isn't from the reverse proxy")
+		}
+		// The proxy replaces whatever the caller sent with the address it saw. If it
+		// were ever configured to append instead, the last entry is still its own.
+		hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+		from = strings.TrimSpace(hops[len(hops)-1])
+	}
+	if len(allow) == 0 {
+		return from, nil
+	}
+	if net.ParseIP(from) == nil {
+		return "proxy", errors.New("web: no caller address to identify")
+	}
+	login, err := s.ID.Login(r.Context(), from)
+	if err == nil && !allow[strings.ToLower(login)] {
+		err = errors.New("web: the caller's login isn't allowed")
+	}
+	return from, err
+}
+
+func (s *Server) cookieName() string {
+	if s.secure() {
+		return "__Host-aurilis" // the prefix makes browsers refuse it over plain HTTP
+	}
+	return "aurilis"
+}
+
+func (s *Server) secure() bool { return strings.HasPrefix(s.URL, "https://") }
+
+func (s *Server) setCookie(w http.ResponseWriter, token string, age time.Duration) {
+	http.SetCookie(w, &http.Cookie{
+		Name: s.cookieName(), Value: token, Path: "/", MaxAge: int(age.Seconds()),
+		HttpOnly: true, Secure: s.secure(), SameSite: http.SameSiteLaxMode,
+	})
+}
 
 // Handler is the whole surface, checks included.
 func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/chat", http.StatusSeeOther) })
-	mux.HandleFunc("GET /static/style.css", func(w http.ResponseWriter, _ *http.Request) {
+	open := http.NewServeMux() // reachable without being signed in
+	open.HandleFunc("GET /static/style.css", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Header().Set("Cache-Control", "max-age=300")
 		fmt.Fprint(w, stylesheet)
 	})
+	open.HandleFunc("GET /signin", s.signinPage)
+	open.HandleFunc("POST /signin", s.signin)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/chat", http.StatusSeeOther) })
 	mux.HandleFunc("GET /chat", s.chat)
 	mux.HandleFunc("POST /chat", s.say)
 	mux.HandleFunc("GET /ops", s.ops)
 	mux.HandleFunc("POST /ops/approve", s.answer(true))
 	mux.HandleFunc("POST /ops/deny", s.answer(false))
 	mux.HandleFunc("POST /ops/mode", s.mode)
+	mux.HandleFunc("POST /ops/devices", s.addDevice)
+	mux.HandleFunc("POST /ops/devices/{id}/revoke", s.revokeDevice)
+	mux.HandleFunc("POST /signout", s.signout)
 	mux.HandleFunc("GET /library", s.library)
 	mux.HandleFunc("POST /library/notes", s.addNote)
 	mux.HandleFunc("POST /library/notes/{id}/delete", s.deleteNote)
 	mux.HandleFunc("DELETE /library/notes/{id}", s.deleteNote)
 
-	// A page on another site can make the owner's browser send a request here, with the
-	// owner's network identity. Browsers say where a request came from; refuse the ones
-	// that didn't come from these pages.
-	guarded := http.NewCrossOriginProtection().Handler(mux)
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := open.Handler(r); pattern != "" {
+			open.ServeHTTP(w, r)
+			return
+		}
+		var token string
+		if c, err := r.Cookie(s.cookieName()); err == nil {
+			token = c.Value
+		}
+		dev, ok := s.Devices.Check(r.Context(), token)
+		if !ok {
+			if wantsHTML(r) {
+				s.render(w, http.StatusUnauthorized, "signedout", s.head(r, "Sign in", ""))
+				return
+			}
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "this device isn't signed in"})
+			return
+		}
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey{}, dev)))
+	})
+	// A page on another site can make the owner's browser send a request here, carrying
+	// the owner's cookie. Browsers say where a request came from; refuse the ones that
+	// didn't come from these pages.
+	guarded := http.NewCrossOriginProtection().Handler(inner)
 
 	hosts, allow := map[string]bool{}, map[string]bool{}
 	for _, h := range s.Hosts {
@@ -123,30 +218,143 @@ func (s *Server) Handler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		if s.secure() {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		if !hosts[strings.ToLower(r.Host)] {
 			http.Error(w, "this server isn't known by that name", http.StatusMisdirectedRequest)
 			return
 		}
-		addr, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		login, err := s.ID.Login(r.Context(), addr)
-		if err != nil || !allow[strings.ToLower(login)] {
-			// The login is not logged: it is a person's address, and the log may travel.
-			s.Log.Warn("web: refused a request", "addr", addr, "identified", err == nil, "error", err)
+		if from, err := s.network(r, allow); err != nil {
+			s.Log.Warn("web: refused a request", "from", from, "error", err)
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		guarded.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), loginKey{}, login)))
+		guarded.ServeHTTP(w, r)
 	})
 }
 
-// Serve listens on addr until ctx ends.
+// --- signing in
+
+// missed records a failed sign-in and reports whether sign-in should pause.
+func (s *Server) missed(record bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cut := time.Now().Add(-time.Minute)
+	for len(s.misses) > 0 && s.misses[0].Before(cut) {
+		s.misses = s.misses[1:]
+	}
+	if record {
+		s.misses = append(s.misses, time.Now())
+	}
+	return len(s.misses) > maxMisses
+}
+
+// signinPage shows what a link will do. Opening the link changes nothing: programs that
+// preview links (mail scanners, chat apps) fetch them, and must not use one up.
+func (s *Server) signinPage(w http.ResponseWriter, r *http.Request) {
+	token := r.URL.Query().Get("t")
+	name, ok := s.Devices.LinkName(r.Context(), token)
+	if s.missed(!ok) || !ok {
+		s.render(w, http.StatusNotFound, "signedout", s.head(r, "Sign in", errBadLink.Error()))
+		return
+	}
+	s.render(w, http.StatusOK, "signin", struct {
+		head
+		Device, Token string
+	}{s.head(r, "Sign in", ""), name, token})
+}
+
+func (s *Server) signin(w http.ResponseWriter, r *http.Request) {
+	if s.missed(false) {
+		http.Error(w, "too many failed sign-ins; wait a minute", http.StatusTooManyRequests)
+		return
+	}
+	in, err := input(r)
+	var token string
+	if err == nil {
+		token, err = s.Devices.Redeem(r.Context(), in["t"])
+	}
+	if err != nil {
+		s.missed(true)
+		s.fail(w, r, http.StatusNotFound, errBadLink, func(w http.ResponseWriter, r *http.Request, status int, problem string) {
+			s.render(w, status, "signedout", s.head(r, "Sign in", problem))
+		})
+		return
+	}
+	s.Log.Info("web: a device signed in")
+	s.setCookie(w, token, deviceTTL)
+	done(w, r, "/chat", map[string]bool{"signed_in": true})
+}
+
+func (s *Server) signout(w http.ResponseWriter, r *http.Request) {
+	dev, _ := r.Context().Value(deviceKey{}).(Device)
+	if err := s.Devices.Revoke(r.Context(), dev.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, err, nil)
+		return
+	}
+	s.setCookie(w, "", -time.Second)
+	done(w, r, "/signin", map[string]bool{"signed_out": true})
+}
+
+// addDevice makes a sign-in link for another device and shows it, once.
+func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
+	in, err := input(r)
+	var token string
+	if err == nil {
+		token, err = s.Devices.NewLink(r.Context(), in["name"])
+	}
+	if err != nil {
+		s.fail(w, r, http.StatusBadRequest, err, s.opsPage)
+		return
+	}
+	link := s.Link(token)
+	if !wantsHTML(r) {
+		writeJSON(w, http.StatusOK, map[string]string{"link": link})
+		return
+	}
+	s.render(w, http.StatusOK, "link", struct {
+		head
+		Link string
+	}{s.head(r, "Ops", ""), link})
+}
+
+// Link is the URL that redeems a sign-in token.
+func (s *Server) Link(token string) string {
+	return strings.TrimRight(s.URL, "/") + "/signin?t=" + token
+}
+
+func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err == nil {
+		err = s.Devices.Revoke(r.Context(), id)
+	}
+	if err != nil {
+		s.fail(w, r, http.StatusNotFound, errors.New("no such device"), s.opsPage)
+		return
+	}
+	done(w, r, "/ops", map[string]bool{"revoked": true})
+}
+
+// Serve listens on addr, "host:port" or "unix:/path", until ctx ends.
 func (s *Server) Serve(ctx context.Context, addr string) error {
-	l, err := net.Listen("tcp", addr)
+	var l net.Listener
+	var err error
+	if path, unix := strings.CutPrefix(addr, "unix:"); unix {
+		// Left behind by a run that died; a live daemon holds the control socket, and
+		// would have refused to start before reaching here.
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("web: %w", err)
+		}
+		if l, err = net.Listen("unix", path); err == nil {
+			// Open to connect, because the proxy is another user; who is believed is
+			// decided per connection, by the kernel's word on the peer.
+			err = os.Chmod(path, 0o666)
+		}
+	} else {
+		l, err = net.Listen("tcp", addr)
+	}
 	if err != nil {
 		return fmt.Errorf("web: %w", err)
 	}
@@ -157,6 +365,14 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 		WriteTimeout:      turnTime + time.Minute, // a turn can take minutes
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    32 << 10,
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			u, ok := c.(*net.UnixConn)
+			if !ok {
+				return ctx
+			}
+			uid, err := peercred.UID(u)
+			return context.WithValue(ctx, peerKey{}, peer{uid, err == nil})
+		},
 	}
 	go func() {
 		<-ctx.Done()
@@ -225,12 +441,13 @@ func done(w http.ResponseWriter, r *http.Request, to string, v any) {
 }
 
 type head struct {
-	Title, Name, Login, Error string
+	Title, Name, Device, Error string
+	SignedIn                   bool
 }
 
 func (s *Server) head(r *http.Request, title, problem string) head {
-	login, _ := r.Context().Value(loginKey{}).(string)
-	return head{Title: title, Name: s.Backend.Name(), Login: login, Error: problem}
+	dev, ok := r.Context().Value(deviceKey{}).(Device)
+	return head{Title: title, Name: s.Backend.Name(), Device: dev.Name, SignedIn: ok, Error: problem}
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
@@ -292,6 +509,13 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request) {
 
 // --- /ops
 
+type deviceRow struct {
+	ID       int64
+	Name     string
+	LastSeen string
+	This     bool
+}
+
 type batch struct {
 	Code, Expires string
 	Items         []control.Approval
@@ -305,7 +529,8 @@ func (s *Server) opsPage(w http.ResponseWriter, r *http.Request, status int, pro
 	approvals, err2 := s.Backend.Approvals(ctx)
 	checks, err3 := s.Backend.Checks(ctx)
 	reminders, err4 := s.Backend.Reminders(ctx)
-	if err := errors.Join(err, err2, err3, err4); err != nil {
+	devices, err5 := s.Devices.List(ctx)
+	if err := errors.Join(err, err2, err3, err4, err5); err != nil {
 		status, problem = http.StatusInternalServerError, err.Error()
 	}
 	if !wantsHTML(r) {
@@ -314,9 +539,14 @@ func (s *Server) opsPage(w http.ResponseWriter, r *http.Request, status int, pro
 			return
 		}
 		writeJSON(w, status, map[string]any{
-			"status": st, "approvals": approvals, "checks": checks, "reminders": reminders, "modes": s.Backend.Modes(),
+			"status": st, "approvals": approvals, "checks": checks, "reminders": reminders, "modes": s.Backend.Modes(), "devices": devices,
 		})
 		return
+	}
+	me, _ := r.Context().Value(deviceKey{}).(Device)
+	rows := make([]deviceRow, len(devices))
+	for i, d := range devices {
+		rows[i] = deviceRow{d.ID, d.Name, s.Backend.FormatTime(d.LastSeen), d.ID == me.ID}
 	}
 	var batches []batch
 	for _, a := range approvals {
@@ -333,7 +563,8 @@ func (s *Server) opsPage(w http.ResponseWriter, r *http.Request, status int, pro
 		Modes     []string
 		Reminders []Reminder
 		Checks    control.Checks
-	}{s.head(r, "Ops", problem), st, s.Backend.FormatTime(st.Started), batches, s.Backend.Modes(), reminders, checks})
+		Devices   []deviceRow
+	}{s.head(r, "Ops", problem), st, s.Backend.FormatTime(st.Started), batches, s.Backend.Modes(), reminders, checks, rows})
 }
 
 func (s *Server) answer(approve bool) http.HandlerFunc {

@@ -34,6 +34,7 @@ const (
 	CmdMode      = "mode"      // Mode ("" to ask), Hours
 	CmdChecks    = "checks"    // recent guard results
 	CmdListen    = "listen"    // start receiving what the daemon says unprompted
+	CmdWebLink   = "weblink"   // Text: a name; a one-time link that signs a browser in
 )
 
 // Request is one line from a client.

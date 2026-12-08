@@ -1,4 +1,4 @@
-package control
+package peercred
 
 import (
 	"net"
@@ -6,8 +6,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// peerUID asks the kernel which user is on the other end of a unix socket.
-func peerUID(c *net.UnixConn) (uint32, error) {
+// UID is the user on the other end of c.
+func UID(c *net.UnixConn) (uint32, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {
 		return 0, err

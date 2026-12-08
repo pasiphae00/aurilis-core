@@ -46,6 +46,7 @@ type Daemon struct {
 	tools   *tool.Registry
 	loc     *time.Location
 	started time.Time
+	web     *web.Server // nil when the web surface is off
 }
 
 // New builds the daemon: it opens the database and assembles every part, but starts
@@ -163,6 +164,19 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 		return err
 	}})
 	d.sched = sched.New(log, jobs...)
+	if h := cfg.HTTP; h.Listen != "" {
+		devices, err := web.NewDevices(ctx, db, time.Now)
+		if err != nil {
+			return nil, err
+		}
+		d.web = &web.Server{Backend: webBackend{d}, Devices: devices, Log: log, URL: h.URL, Hosts: h.Hosts, Allow: h.AllowLogins}
+		if h.ProxyUID != nil {
+			d.web.ProxyUID = *h.ProxyUID
+		}
+		if len(h.AllowLogins) > 0 {
+			d.web.ID = web.NewTailscale(h.TailscaleSocket)
+		}
+	}
 	ok = true
 	return d, nil
 }
@@ -202,7 +216,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	webDone := make(chan error, 1)
 	if h := d.cfg.HTTP; h.Listen != "" {
-		ws := &web.Server{Backend: webBackend{d}, ID: web.NewTailscale(h.TailscaleSocket), Log: d.log, Hosts: h.Hosts, Allow: h.AllowLogins}
+		ws := d.web
 		d.log.Info("daemon: web surface", "listen", h.Listen)
 		go func() {
 			err := ws.Serve(ctx, h.Listen)
@@ -345,6 +359,19 @@ func (d *Daemon) approvals(ctx context.Context, codes bool) ([]control.Approval,
 		out = append(out, ap)
 	}
 	return out, nil
+}
+
+// WebLink implements control.Backend: a one-time link that signs a browser in. Making one
+// takes a shell on the server as a user the control socket serves, which is the owner.
+func (d *Daemon) WebLink(ctx context.Context, name string) (string, error) {
+	if d.web == nil {
+		return "", errors.New("the web surface is off: set [http] in the configuration")
+	}
+	token, err := d.web.Devices.NewLink(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	return d.web.Link(token), nil
 }
 
 // Checks implements control.Backend.

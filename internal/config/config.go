@@ -8,6 +8,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -141,16 +142,23 @@ func Home(env func(string) string) (string, error) {
 // A missing file is the defaults. An unknown key is an error, so a typo can't silently
 // leave a setting at its default.
 // HTTP is the web surface (RFC 0008): /chat, /ops and /library. Off unless Listen is set.
+// Devices sign in with one-time links (RFC 0009); nothing here is a password.
 type HTTP struct {
-	// Listen is an address on the private network, "100.64.0.1:8788". Empty: no listener.
+	// Listen is where to serve: "127.0.0.1:8788", or "unix:/run/aurilis/http.sock" for a
+	// reverse proxy on this machine to forward to.
 	Listen string `toml:"listen"`
-	// Hosts are the names a request may address the daemon by ("box:8788"). A request for
-	// any other Host is refused, so a hostile DNS name can't point a browser here.
+	// URL is how the owner reaches the surface: "https://aurilis.example.com". Sign-in
+	// links are built from it.
+	URL string `toml:"url"`
+	// Hosts are the names a request may address the daemon by. Empty: the host in URL.
 	Hosts []string `toml:"hosts"`
-	// AllowLogins are the Tailscale logins served. Everyone listed is the owner.
-	AllowLogins []string `toml:"allow_logins"`
-	// TailscaleSocket is tailscaled's local API, asked who is connecting.
-	TailscaleSocket string `toml:"tailscale_socket"`
+	// ProxyUID is the user the reverse proxy runs as, required for a unix: listener.
+	// Only its connections are served.
+	ProxyUID *uint32 `toml:"proxy_uid"`
+	// AllowLogins, if set, also requires callers to be one of these Tailscale logins: a
+	// second lock for a server on a tailnet. TailscaleSocket is tailscaled's local API.
+	AllowLogins     []string `toml:"allow_logins"`
+	TailscaleSocket string   `toml:"tailscale_socket"`
 }
 
 func Load(env func(string) string) (Config, error) {
@@ -189,7 +197,14 @@ func Load(env func(string) string) (Config, error) {
 	if cfg.Control.Socket == "" {
 		cfg.Control.Socket = filepath.Join(home, "control.sock")
 	}
-	return cfg, cfg.Validate()
+	if err := cfg.Validate(); err != nil {
+		return cfg, err
+	}
+	if h := &cfg.HTTP; h.Listen != "" && len(h.Hosts) == 0 {
+		u, _ := url.Parse(h.URL)
+		h.Hosts = []string{u.Host}
+	}
+	return cfg, nil
 }
 
 var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
@@ -233,12 +248,19 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: [session] idle and max_messages must be positive")
 	}
 	if h := c.HTTP; h.Listen != "" {
-		if _, _, err := net.SplitHostPort(h.Listen); err != nil {
-			return fmt.Errorf("config: [http] listen must be address:port: %v", err)
+		if path, ok := strings.CutPrefix(h.Listen, "unix:"); ok {
+			if !filepath.IsAbs(path) || h.ProxyUID == nil {
+				return fmt.Errorf("config: [http] a unix: listener needs an absolute path and proxy_uid")
+			}
+		} else if _, _, err := net.SplitHostPort(h.Listen); err != nil {
+			return fmt.Errorf("config: [http] listen must be address:port or unix:/path: %v", err)
 		}
-		// With nobody listed the surface would serve nobody; say so rather than start it.
-		if len(h.Hosts) == 0 || len(h.AllowLogins) == 0 || h.TailscaleSocket == "" {
-			return fmt.Errorf("config: [http] needs hosts, allow_logins and tailscale_socket when listen is set")
+		u, err := url.Parse(h.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.Trim(u.Path, "/") != "" {
+			return fmt.Errorf(`config: [http] url must be how you reach it, like "https://aurilis.example.com"`)
+		}
+		if len(h.AllowLogins) > 0 && h.TailscaleSocket == "" {
+			return fmt.Errorf("config: [http] allow_logins needs tailscale_socket")
 		}
 	}
 	return nil

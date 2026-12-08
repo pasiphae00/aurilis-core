@@ -2,8 +2,9 @@
 
 Status: accepted
 
-The daemon serves HTTP for use from other devices on the owner's private network. It is
-off unless `[http] listen` is set.
+The daemon serves HTTP so the owner can reach the assistant from a browser, on any device.
+It is off unless `[http] listen` is set. It makes no assumption about the network it is
+on: the same surface works on a private network and on the internet.
 
 ## Areas
 
@@ -19,10 +20,12 @@ Three areas, and everything new goes under one of them:
 |---|---|---|
 | `GET /chat` | | The last 100 lines of the transcript |
 | `POST /chat` | `text` | Sends a message; answers when the turn is done |
-| `GET /ops` | | Status, approvals, checks, reminders, modes |
+| `GET /ops` | | Status, approvals, checks, reminders, modes, signed-in devices |
 | `POST /ops/approve` | `code`, `pick` | Approves (RFC 0004) |
 | `POST /ops/deny` | `code` | Declines |
 | `POST /ops/mode` | `mode`, `hours` | Switches mode (RFC 0002) |
+| `POST /ops/devices` | `name` | Makes a sign-in link for another device (RFC 0009) |
+| `POST /ops/devices/{id}/revoke` | | Signs a device out |
 | `GET /library` | | Notes |
 | `POST /library/notes` | `text` | Saves a note |
 | `DELETE /library/notes/{id}` | | Forgets one (`POST …/{id}/delete` from a form) |
@@ -35,29 +38,32 @@ Three areas, and everything new goes under one of them:
 
 ## Who is served
 
-4. The listener MUST be an address on the private network. It MUST NOT be reachable from
-   the internet.
-5. A caller is identified by asking the machine's own Tailscale daemon who holds the
-   connecting address. Nothing a request carries (a header, a cookie, a token) is
-   identification. A tagged device is not a person and is refused.
-6. Only logins listed in `allow_logins` are served, and everyone served is the owner. If
-   the list is empty, or the identity can't be established for any reason, the request is
-   refused.
-7. A request whose `Host` isn't in `hosts` is refused, so a hostile DNS name can't make a
-   browser treat the daemon as its own origin.
+4. Every request except the sign-in pages and the stylesheet MUST come from a signed-in
+   device (RFC 0009). Everyone signed in is the owner.
+5. The daemon does not terminate TLS. Off the machine it MUST be reached over HTTPS, through
+   a reverse proxy on the same machine; `url` says how. When `url` is HTTPS the cookie is
+   HTTPS-only and HSTS is sent.
+6. Behind a proxy the daemon listens on a unix socket. Any local user can open a socket
+   file, so the daemon reads the peer's uid from the kernel and serves only the proxy's
+   user (`proxy_uid`).
+7. A request whose `Host` isn't the one in `url` (or listed in `hosts`) is refused, so a
+   hostile DNS name can't make a browser treat the daemon as its own origin.
 8. A state-changing request that a browser says came from another site is refused.
 9. Request bodies are limited to 256 KiB.
 10. The web is an owner channel that is shown approval codes.
 11. A turn started over HTTP runs to completion even if the client goes away.
+12. **Optional second lock.** On a machine with Tailscale, `allow_logins` also requires the
+    caller's address to belong to a listed login, by asking the machine's own Tailscale
+    daemon. It is checked before sign-in, so the sign-in page itself is unreachable to
+    anyone else. Behind a proxy the address is the last `X-Forwarded-For` entry, believed
+    only because of rule 6. A tagged device is not a person and is refused.
 
 ## Transcript
 
-12. What the owner was shown, on any channel, is recorded in a transcript: their messages,
+13. What the owner was shown, on any channel, is recorded in a transcript: their messages,
     replies with the daemon's notices, and what the daemon said unprompted. It is separate
     from the model's history (RFC 0006) and is never sent to the model.
 
 ## Not built
 
-TLS at this listener (the private network already encrypts; a reverse proxy can add a
-certificate and then needs its own trusted way to pass the caller's address), streaming
-replies, and the signed device API of RFC 0007.
+Streaming replies, and the signed device API of RFC 0007.

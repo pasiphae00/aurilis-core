@@ -1,64 +1,159 @@
 #!/usr/bin/env bash
-# Installs or upgrades the Aurilis daemon as a systemd service on this Linux machine.
-# Run as root, from a directory holding: aurilisd, aurilis, aurilisd.service and, for a
-# first install, config.toml.
+# Installs or upgrades one Aurilis instance as a systemd service on a Linux machine.
+# An instance is one owner's assistant: its own user, state, configuration and key
+# (RFC 0010). Run it again with another --instance to host another person.
 #
-#   sudo ./install.sh [--env-from FILE]
+# Run as root from a directory holding aurilisd, aurilis and aurilisd@.service:
 #
-# --env-from FILE   on a first install, take ANTHROPIC_API_KEY from this env file
+#   sudo ./install.sh [--instance NAME] [options]
 #
-# It never replaces an existing /etc/aurilis/config.toml or /etc/aurilis/env, and it
-# doesn't touch /var/lib/aurilis. Running it again upgrades the binaries and restarts.
+# Options, used only when the instance has no configuration yet:
+#   --url URL            how the owner will reach the web pages, https://aurilis.example.com.
+#                        Without it the instance has no web surface, only the local CLI.
+#   --proxy-user USER    the reverse proxy's user (caddy, www-data): serve it on a unix
+#                        socket, /run/aurilis-NAME/http.sock, that only that user may use
+#   --listen ADDR        or listen on an address instead: 127.0.0.1:8788
+#   --tailscale-login L  also require callers to be this Tailscale login (repeatable)
+#   --name NAME          what the assistant calls itself (default Aurilis)
+#   --timezone TZ        the owner's time zone, as an IANA name (default: this machine's)
+#   --jurisdiction TEXT  the law the policy guard assumes: "New York, United States"
+#   --allow-uid UID      a local user who may use the CLI as the owner (repeatable;
+#                        default: whoever ran sudo)
+#   --env-from FILE      take ANTHROPIC_API_KEY from this env file
+#
+# An existing configuration and key are never replaced, and state is never touched: to
+# upgrade, run it again with just --instance.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-env_from=""
+die() { echo "install.sh: $*" >&2; exit 1; }
+# quote prints a TOML basic string.
+quote() { local s=${1//\\/\\\\}; printf '"%s"' "${s//\"/\\\"}"; }
+
+instance=main url="" proxy_user="" listen="" assistant=Aurilis timezone="" jurisdiction="" env_from=""
+logins=() uids=()
 while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || die "$1 needs a value"
   case "$1" in
-    --env-from) env_from="${2:?--env-from needs a file}"; shift 2 ;;
-    *) echo "install.sh: unknown option $1" >&2; exit 2 ;;
+    --instance) instance=$2 ;;
+    --url) url=${2%/} ;;
+    --proxy-user) proxy_user=$2 ;;
+    --listen) listen=$2 ;;
+    --tailscale-login) logins+=("$2") ;;
+    --name) assistant=$2 ;;
+    --timezone) timezone=$2 ;;
+    --jurisdiction) jurisdiction=$2 ;;
+    --allow-uid) uids+=("$2") ;;
+    --env-from) env_from=$2 ;;
+    *) die "unknown option $1" ;;
   esac
-done
-[ "$(id -u)" -eq 0 ] || { echo "install.sh: run as root" >&2; exit 1; }
-for f in aurilisd aurilis aurilisd.service; do
-  [ -f "$here/$f" ] || { echo "install.sh: $here/$f is missing" >&2; exit 1; }
+  shift 2
 done
 
-if ! getent passwd aurilis >/dev/null; then
-  useradd --system --user-group --home-dir /var/lib/aurilis --no-create-home --shell /usr/sbin/nologin aurilis
-  echo "created user aurilis"
+[ "$(id -u)" -eq 0 ] || die "run as root"
+[[ $instance =~ ^[a-z][a-z0-9-]{0,23}$ ]] || die "an instance name is lowercase letters, digits and dashes"
+for f in aurilisd aurilis aurilisd@.service; do
+  [ -f "$here/$f" ] || die "$here/$f is missing"
+done
+
+# AURILIS_INSTALL_ROOT puts every file under a directory instead of /, for
+# deploy/install_test.sh. The paths written into the configuration are the real ones.
+root=${AURILIS_INSTALL_ROOT:-}
+user="aurilis-$instance" etc="$root/etc/aurilis-$instance" run="/run/aurilis-$instance"
+bin="$root/usr/local/bin" units="$root/etc/systemd/system"
+
+if ! getent passwd "$user" >/dev/null; then
+  useradd --system --user-group --home-dir "/var/lib/$user" --no-create-home --shell /usr/sbin/nologin "$user"
+  echo "created user $user"
 fi
 
-# Readable by the daemon, writable only by root.
-install -d -m 0750 -o root -g aurilis /etc/aurilis
-if [ ! -e /etc/aurilis/config.toml ]; then
-  [ -f "$here/config.toml" ] || { echo "install.sh: first install needs $here/config.toml" >&2; exit 1; }
-  install -m 0640 -o root -g aurilis "$here/config.toml" /etc/aurilis/config.toml
-  echo "installed /etc/aurilis/config.toml"
+# Readable by the instance, writable only by root.
+install -d -m 0750 -o root -g "$user" "$etc"
+
+if [ ! -e "$etc/config.toml" ]; then
+  [ -z "$proxy_user" ] || [ -z "$listen" ] || die "give --proxy-user or --listen, not both"
+  [ -z "$url" ] && { [ -z "$proxy_user$listen" ] || die "--proxy-user and --listen need --url"; }
+  [ -z "$proxy_user" ] || id -u "$proxy_user" >/dev/null 2>&1 || die "no user $proxy_user"
+  [ -n "$timezone" ] || timezone=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)
+  [ ${#uids[@]} -gt 0 ] || { [ -z "${SUDO_UID:-}" ] || uids=("$SUDO_UID"); }
+  for u in "${uids[@]}"; do [[ $u =~ ^[0-9]+$ ]] || die "--allow-uid needs a number"; done
+  tmp=$(mktemp)
+  {
+    echo "# Aurilis instance \"$instance\". Every setting: config.example.toml in the repository."
+    echo
+    echo "[assistant]"
+    echo "name = $(quote "$assistant")"
+    echo "timezone = $(quote "$timezone")"
+    if [ -n "$jurisdiction" ]; then
+      echo
+      echo "[guard.policy]"
+      echo "jurisdiction = $(quote "$jurisdiction")"
+    fi
+    echo
+    echo "[control]"
+    echo "socket = \"$run/control.sock\""
+    if [ ${#uids[@]} -gt 0 ]; then echo "allow_uids = [$(IFS=,; echo "${uids[*]}")]"; fi
+    if [ -n "$url" ]; then
+      echo
+      echo "[http]"
+      echo "url = $(quote "$url")"
+      if [ -n "$proxy_user" ]; then
+        echo "listen = \"unix:$run/http.sock\""
+        echo "proxy_uid = $(id -u "$proxy_user")"
+      else
+        echo "listen = $(quote "${listen:-127.0.0.1:8788}")"
+      fi
+      if [ ${#logins[@]} -gt 0 ]; then
+        printf 'allow_logins = ['
+        sep=""
+        for l in "${logins[@]}"; do printf '%s%s' "$sep" "$(quote "$l")"; sep=", "; done
+        echo "]"
+      fi
+    fi
+  } > "$tmp"
+  install -m 0640 -o root -g "$user" "$tmp" "$etc/config.toml"
+  rm -f "$tmp"
+  fresh=1
+  echo "wrote $etc/config.toml"
 fi
-if [ ! -e /etc/aurilis/env ]; then
-  umask 077
+
+if [ ! -e "$etc/env" ]; then
+  tmp=$(mktemp)
   if [ -n "$env_from" ]; then
-    grep -m1 '^ANTHROPIC_API_KEY=' "$env_from" > /etc/aurilis/env \
-      || { rm -f /etc/aurilis/env; echo "install.sh: no ANTHROPIC_API_KEY line in $env_from" >&2; exit 1; }
+    grep -m1 '^ANTHROPIC_API_KEY=' "$env_from" > "$tmp" || { rm -f "$tmp"; die "no ANTHROPIC_API_KEY line in $env_from"; }
     echo "took the API key from $env_from"
   else
-    : > /etc/aurilis/env
-    echo "created an empty /etc/aurilis/env: add ANTHROPIC_API_KEY=... and restart"
+    echo "created an empty $etc/env: add ANTHROPIC_API_KEY=... and run this again"
   fi
-  chown root:aurilis /etc/aurilis/env
-  chmod 0640 /etc/aurilis/env
+  install -m 0640 -o root -g "$user" "$tmp" "$etc/env"
+  rm -f "$tmp"
 fi
 
-install -m 0755 "$here/aurilisd" "$here/aurilis" /usr/local/bin/
+install -m 0755 "$here/aurilisd" "$here/aurilis" "$bin/"
 
 # Refuse to start a daemon whose configuration is wrong.
-AURILIS_HOME=/var/lib/aurilis AURILIS_CONFIG=/etc/aurilis/config.toml \
-  setpriv --reuid aurilis --regid aurilis --clear-groups /usr/local/bin/aurilisd check
+as_instance() { setpriv --reuid "$user" --regid "$user" --clear-groups "$@"; }
+if ! AURILIS_HOME="/var/lib/$user" AURILIS_CONFIG="$etc/config.toml" as_instance "$bin/aurilisd" check; then
+  # A configuration this run wrote from bad options is taken back, so the next run can
+  # write a good one. One that was already there is the operator's to fix.
+  [ -z "${fresh:-}" ] || rm -f "$etc/config.toml"
+  die "the configuration is wrong; nothing was started"
+fi
 
-install -m 0644 "$here/aurilisd.service" /etc/systemd/system/aurilisd.service
+install -m 0644 "$here/aurilisd@.service" "$units/aurilisd@.service"
 systemctl daemon-reload
-systemctl enable aurilisd >/dev/null
-systemctl restart aurilisd
+systemctl enable "aurilisd@$instance" >/dev/null
+systemctl restart "aurilisd@$instance"
 sleep 2
-systemctl --no-pager --lines=8 status aurilisd || true
+systemctl is-active --quiet "aurilisd@$instance" || { systemctl --no-pager --lines=15 status "aurilisd@$instance" || true; die "the service didn't start"; }
+echo "aurilisd@$instance is running"
+
+if grep -q '^\[http\]' "$etc/config.toml"; then
+  echo
+  echo "To sign in a browser, open this link (it works once, for ten minutes):"
+  as_instance "$bin/aurilis" --instance "$instance" web link "first device" | head -1
+  echo "Later: aurilis --instance $instance web link"
+  if grep -q '^listen = "unix:' "$etc/config.toml"; then
+    echo "Point your reverse proxy at $run/http.sock (deploy/Caddyfile.example)."
+  fi
+fi

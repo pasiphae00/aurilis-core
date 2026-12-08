@@ -1,0 +1,24 @@
+# A Caddy site in front of one Aurilis instance (RFC 0008). Any reverse proxy will do; this
+# is the shape. Install the instance with:
+#
+#   sudo ./install.sh --instance main --url https://aurilis.example.com --proxy-user caddy
+#
+# Caddy gets the certificate itself when the name resolves to this machine publicly.
+aurilis.example.com {
+	request_body {
+		max_size 256KB
+	}
+	encode zstd gzip
+
+	# Only Caddy's user is served on this socket. Caddy replaces any X-Forwarded-For the
+	# caller sent with the address it saw; do not add trusted_proxies.
+	reverse_proxy unix//run/aurilis-main/http.sock
+}
+
+# To keep the site off the internet, bind it to a private address (a VPN's) and issue
+# the certificate by DNS challenge instead:
+#
+#	bind 100.64.0.1
+#	tls {
+#		dns <provider> <credentials>
+#	}

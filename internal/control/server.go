@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/pasiphae00/aurilis/internal/channel"
+	"github.com/pasiphae00/aurilis/internal/peercred"
 )
 
 // Backend is what the socket serves: the daemon, seen from a client.
@@ -24,6 +25,7 @@ type Backend interface {
 	Status(ctx context.Context) (Status, error)
 	Approvals(ctx context.Context) ([]Approval, error)
 	Checks(ctx context.Context) (Checks, error)
+	WebLink(ctx context.Context, name string) (string, error)
 	Subscribe(ctx context.Context) (backlog []channel.Message, next <-chan channel.Message, cancel func(), err error)
 }
 
@@ -87,7 +89,7 @@ func (s *Server) Serve(ctx context.Context, l *net.UnixListener) error {
 		go func() {
 			defer wg.Done()
 			defer c.Close()
-			uid, err := peerUID(c)
+			uid, err := peercred.UID(c)
 			if err != nil || !s.Allow[uid] {
 				s.Log.Warn("control: refused a connection", "uid", uid, "error", err)
 				return
@@ -150,6 +152,10 @@ func (s *Server) serve(ctx context.Context, c net.Conn) {
 		case CmdMode:
 			var t string
 			t, err = s.Backend.Mode(ctx, req.Mode, req.Hours)
+			out = Text{t}
+		case CmdWebLink:
+			var t string
+			t, err = s.Backend.WebLink(ctx, req.Text)
 			out = Text{t}
 		case CmdStatus:
 			out, err = s.Backend.Status(ctx)

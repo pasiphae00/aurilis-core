@@ -56,10 +56,19 @@ max_uses = 12             # per model call
 # allow_uids = [501]                 # other local users who may act as the owner
 show_codes = true         # false: approval codes are never shown on the socket
 
-# The web surface: /chat, /ops and /library, for other devices on your private network.
-# Off unless `listen` is set. Callers are identified by Tailscale, not by a password.
-# [http]
-# listen = "100.64.0.1:8788"             # this machine's Tailscale address
-# hosts = ["box:8788", "100.64.0.1:8788"] # the names you will type to reach it
-# allow_logins = ["you@example.com"]      # Tailscale logins that are the owner
-# tailscale_socket = "/run/tailscale/tailscaled.sock"
+# The web surface: /chat, /ops and /library, in a browser. Off unless `listen` is set.
+# There is no password: `aurilis web link` prints a one-time link that signs a browser in.
+#
+# Behind a reverse proxy on this machine, for HTTPS (see deploy/Caddyfile.example):
+#   [http]
+#   url = "https://aurilis.example.com"    # how you reach it
+#   listen = "unix:/run/aurilis-main/http.sock"
+#   proxy_uid = 994                        # `id -u caddy`: the only local user served
+#
+# Or on an address:
+#   [http]
+#   url = "http://127.0.0.1:8788"
+#   listen = "127.0.0.1:8788"
+#
+# Optional, on a machine with Tailscale: also require the caller to be one of these logins.
+#   allow_logins = ["you@example.com"]

@@ -37,10 +37,10 @@ var pages = template.Must(template.New("").Parse(`
 <link rel="stylesheet" href="/static/style.css">
 </head><body>
 <nav>
-<a href="/chat"{{if eq .Title "Chat"}} aria-current="page"{{end}}>Chat</a>
+{{if .SignedIn}}<a href="/chat"{{if eq .Title "Chat"}} aria-current="page"{{end}}>Chat</a>
 <a href="/ops"{{if eq .Title "Ops"}} aria-current="page"{{end}}>Ops</a>
 <a href="/library"{{if eq .Title "Library"}} aria-current="page"{{end}}>Library</a>
-<span class="mute">{{.Name}} · {{.Login}}</span>
+<span class="mute">{{.Name}} · {{.Device}}</span>{{else}}<span class="mute">{{.Name}}</span>{{end}}
 </nav>
 {{if .Error}}<p class="bad">Error: {{.Error}}</p>{{end}}
 {{end}}
@@ -78,6 +78,14 @@ Tools: {{.Status.Tools}} · up since {{.Started}}</p>
 <h2>Reminders</h2>
 {{range .Reminders}}<p>{{.Due}}: {{.Text}}</p>{{else}}<p class="mute">None pending.</p>{{end}}
 
+<h2>Signed-in devices</h2>
+<table>{{range .Devices}}<tr><td>{{.Name}}{{if .This}} (this one){{end}}</td><td class="mute">last used {{.LastSeen}}</td>
+<td>{{if .This}}<form class="inline" method="post" action="/signout"><button>Sign out</button></form>{{else}}<form class="inline" method="post" action="/ops/devices/{{.ID}}/revoke"><button>Sign out</button></form>{{end}}</td></tr>{{end}}</table>
+<form method="post" action="/ops/devices">
+<label class="mute">Add a device: what to call it <input type="text" name="name" maxlength="60" style="width:14rem"></label>
+<button>Make a sign-in link</button>
+</form>
+
 <h2>Jobs</h2>
 <table>{{range .Status.Jobs}}<tr><td>{{.Name}}</td><td>every {{.Every}}</td><td>{{if .LastError}}<span class="bad">failing: {{.LastError}}</span>{{else}}ok{{end}}</td><td>{{.Runs}} runs</td></tr>{{end}}</table>
 
@@ -89,6 +97,27 @@ Tools: {{.Status.Tools}} · up since {{.Started}}</p>
 <h2>Guard results</h2>
 {{range .Checks}}<p>{{.At.Format "2006-01-02 15:04"}} · {{.Guard}} · {{.Subject}} · <strong>{{.Verdict}}</strong>{{if .Reason}}: {{.Reason}}{{end}}</p>
 {{else}}<p class="mute">The guards have flagged nothing.</p>{{end}}
+</body></html>{{end}}
+
+{{define "signedout"}}{{template "head" .}}
+<h1>This device isn't signed in</h1>
+<p>To sign it in, make a link and open it here. A link works once, for ten minutes.</p>
+<p>On the server: <code>aurilis web link</code><br>
+Or on a device that is signed in: Ops, then "Add a device".</p>
+</body></html>{{end}}
+
+{{define "signin"}}{{template "head" .}}
+<h1>Sign in this device?</h1>
+<p>It will be listed as <strong>{{.Device}}</strong> and can do everything the owner can,
+until it is signed out.</p>
+<form method="post" action="/signin"><input type="hidden" name="t" value="{{.Token}}"><button>Sign in</button></form>
+</body></html>{{end}}
+
+{{define "link"}}{{template "head" .}}
+<h1>Sign-in link</h1>
+<p>Open this on the device to add. It works once, for ten minutes, and isn't shown again.</p>
+<pre>{{.Link}}</pre>
+<p><a href="/ops">Back to Ops</a></p>
 </body></html>{{end}}
 
 {{define "library"}}{{template "head" .}}

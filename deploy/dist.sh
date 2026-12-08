@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Builds release tarballs for Linux servers into dist/: the binaries, the service unit,
+# the installer and the examples. Run from anywhere; needs only Go.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+version=$(sed -n 's/^const Version = "\(.*\)"/\1/p' internal/buildinfo/buildinfo.go)
+for arch in amd64 arm64; do
+  name="aurilis-$version-linux-$arch"
+  mkdir -p "dist/$name"
+  GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -trimpath -o "dist/$name/" ./cmd/...
+  cp deploy/install.sh "deploy/aurilisd@.service" deploy/Caddyfile.example config.example.toml "dist/$name/"
+  tar -C dist -czf "dist/$name.tar.gz" "$name"
+  echo "dist/$name.tar.gz"
+done

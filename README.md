@@ -27,9 +27,16 @@ Configuration is optional: copy `config.example.toml` to `~/.aurilis/config.toml
 `bin/aurilisd check` validates it. Standing preferences for the assistant go in
 `~/.aurilis/prompt.md`.
 
-From another device on your tailnet, set `[http]` in the config and open `/chat`, `/ops`
-or `/library` ([RFC 0008](rfcs/0008-web-surface.md)). To install as a service on Linux:
-`deploy/install.sh`.
+## On a server
+
+    make dist                      # dist/aurilis-VERSION-linux-{amd64,arm64}.tar.gz
+    # copy one to the server, unpack it, then:
+    sudo ./install.sh --url https://aurilis.example.com --proxy-user caddy
+
+That creates an instance: its own user, state and service ([RFC 0010](rfcs/0010-deployment.md)),
+and prints a one-time link that signs your browser in ([RFC 0009](rfcs/0009-signing-in.md)).
+Point any reverse proxy at its socket (`deploy/Caddyfile.example`) and open `/chat`, `/ops`
+or `/library`. Run the installer again with `--instance NAME` to host someone else.
 
 The Mac app: `make dash`, then `apps/dash/scripts/install.sh`.
 

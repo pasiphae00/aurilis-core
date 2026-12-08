@@ -25,3 +25,5 @@ directory. The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as 
 | 0006 | Store and sessions |
 | 0007 | Control socket |
 | 0008 | Web surface |
+| 0009 | Signing in |
+| 0010 | Deployment and hosting |

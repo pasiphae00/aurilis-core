@@ -19,6 +19,7 @@ import (
 	"github.com/pasiphae00/aurilis/internal/channel"
 	"github.com/pasiphae00/aurilis/internal/config"
 	"github.com/pasiphae00/aurilis/internal/control"
+	"github.com/pasiphae00/aurilis/internal/web"
 )
 
 // Usage is the help text.
@@ -33,11 +34,13 @@ const Usage = `aurilis: talk to the Aurilis daemon on this machine
   aurilis mode                     which model the conversation runs on
   aurilis mode smart --hours 4     switch it
   aurilis checks                   what the guards flagged lately
+  aurilis web link [NAME]          a one-time link that signs a browser in to the web pages
   aurilis version
 
   --json           print status, approvals and checks as JSON
-  --socket PATH    the daemon's control socket (default: control.sock under
-                   $AURILIS_HOME, else ~/.aurilis)
+  --instance NAME  the installed instance to talk to (/run/aurilis-NAME/control.sock)
+  --socket PATH    the daemon's control socket (default: $AURILIS_SOCKET, else
+                   control.sock under $AURILIS_HOME, else ~/.aurilis)
 `
 
 type command struct {
@@ -71,6 +74,15 @@ func parse(args []string, env func(string) string) (command, error) {
 				return c, err
 			}
 			c.socket = v
+		case a == "--instance" || strings.HasPrefix(a, "--instance="):
+			v, err := value()
+			if err != nil {
+				return c, err
+			}
+			if v == "" || strings.ContainsAny(v, "/. ") {
+				return c, fmt.Errorf("--instance needs an instance name")
+			}
+			c.socket = "/run/aurilis-" + v + "/control.sock"
 		case a == "--hours" || strings.HasPrefix(a, "--hours="):
 			v, err := value()
 			if err != nil {
@@ -93,6 +105,9 @@ func parse(args []string, env func(string) string) (command, error) {
 	}
 	if c.name == "" {
 		c.name = "help"
+	}
+	if c.socket == "" {
+		c.socket = env("AURILIS_SOCKET")
 	}
 	if c.socket == "" {
 		home, err := config.Home(env)
@@ -145,6 +160,7 @@ var commands = map[string]func(*control.Client, command, io.Reader, io.Writer) e
 	"deny":      answer,
 	"mode":      mode,
 	"checks":    checks,
+	"web":       webLink,
 }
 
 // text sends a command whose answer is a line of text, and prints it.
@@ -191,6 +207,18 @@ func mode(c *control.Client, cmd command, _ io.Reader, out io.Writer) error {
 		req.Mode = cmd.args[0]
 	}
 	return text(c, req, out)
+}
+
+func webLink(c *control.Client, cmd command, _ io.Reader, out io.Writer) error {
+	if len(cmd.args) == 0 || cmd.args[0] != "link" {
+		return fmt.Errorf("the only web command is: aurilis web link [NAME]")
+	}
+	var t control.Text
+	if err := c.Do(control.Request{Cmd: control.CmdWebLink, Text: strings.Join(cmd.args[1:], " ")}, &t); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(out, "%s\n\nOpen it on the device to sign in. It works once, for %s.\n", t.Text, web.LinkTTL)
+	return err
 }
 
 func status(c *control.Client, cmd command, _ io.Reader, out io.Writer) error {

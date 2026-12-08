@@ -1,26 +1,28 @@
-# systemd unit for the Aurilis daemon, as a system service under its own user.
-# deploy/install.sh installs it. State is in /var/lib/aurilis, configuration in
-# /etc/aurilis/config.toml, credentials in /etc/aurilis/env.
+# systemd template unit for the Aurilis daemon: one instance per owner (RFC 0010).
+# aurilisd@NAME runs as its own user, aurilis-NAME, with its own state in
+# /var/lib/aurilis-NAME, configuration in /etc/aurilis-NAME/config.toml and credentials in
+# /etc/aurilis-NAME/env. Instances share nothing. deploy/install.sh sets one up.
 [Unit]
-Description=Aurilis daemon
+Description=Aurilis daemon (%i)
 After=network-online.target tailscaled.service
 Wants=network-online.target
 
 [Service]
-User=aurilis
-Group=aurilis
-Environment=AURILIS_HOME=/var/lib/aurilis
-Environment=AURILIS_CONFIG=/etc/aurilis/config.toml
-EnvironmentFile=/etc/aurilis/env
+User=aurilis-%i
+Group=aurilis-%i
+Environment=AURILIS_HOME=/var/lib/aurilis-%i
+Environment=AURILIS_CONFIG=/etc/aurilis-%i/config.toml
+EnvironmentFile=/etc/aurilis-%i/env
 ExecStart=/usr/local/bin/aurilisd
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=90
 
-StateDirectory=aurilis
+StateDirectory=aurilis-%i
 StateDirectoryMode=0700
-# The control socket lives here so the users in [control] allow_uids can reach it.
-RuntimeDirectory=aurilis
+# The sockets live here: control.sock for the users in [control] allow_uids, and
+# http.sock for a reverse proxy.
+RuntimeDirectory=aurilis-%i
 RuntimeDirectoryMode=0755
 
 # The daemon needs its state directory and the network, and nothing else.

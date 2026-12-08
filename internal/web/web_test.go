@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pasiphae00/aurilis/internal/control"
+	"github.com/pasiphae00/aurilis/internal/store"
 )
 
 type fakeID map[string]string
@@ -75,12 +76,45 @@ func (f *fakeBackend) DeleteNote(_ context.Context, id int64) error {
 
 const owner, stranger = "100.64.0.2", "100.64.0.9"
 
-func do(t *testing.T, h http.Handler, method, path, from string, set func(*http.Request), body string) *httptest.ResponseRecorder {
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func newServer(t *testing.T, b Backend) *Server {
 	t.Helper()
-	r := httptest.NewRequest(method, "http://box:8788"+path, strings.NewReader(body))
-	r.RemoteAddr = from + ":5555"
+	db, err := store.Open(context.Background(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	devices, err := NewDevices(context.Background(), db, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Server{Backend: b, Devices: devices, Log: quiet, URL: "https://box.example.com", Hosts: []string{"box.example.com"}}
+}
+
+// signIn adds a device the way the owner does, and returns its cookie.
+func signIn(t *testing.T, s *Server, h http.Handler) *http.Cookie {
+	t.Helper()
+	link, err := s.Devices.NewLink(context.Background(), "test laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, h, "POST", "/signin", nil, func(r *http.Request) { r.Header.Set("Accept", "text/html") }, "t="+link)
+	if w.Code != http.StatusSeeOther || len(w.Result().Cookies()) != 1 {
+		t.Fatalf("sign-in: %d %s", w.Code, w.Body)
+	}
+	return w.Result().Cookies()[0]
+}
+
+func do(t *testing.T, h http.Handler, method, path string, cookie *http.Cookie, set func(*http.Request), body string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(method, "https://box.example.com"+path, strings.NewReader(body))
+	r.RemoteAddr = owner + ":5555"
 	if body != "" {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if cookie != nil {
+		r.AddCookie(cookie)
 	}
 	if set != nil {
 		set(r)
@@ -90,83 +124,185 @@ func do(t *testing.T, h http.Handler, method, path, from string, set func(*http.
 	return w
 }
 
-func TestSurface(t *testing.T) {
-	b := &fakeBackend{}
-	s := &Server{
-		Backend: b, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		ID:    fakeID{owner: "Me@example.com", stranger: "other@example.com"},
-		Hosts: []string{"box:8788"}, Allow: []string{"me@example.com"},
-	}
+func TestSignIn(t *testing.T) {
+	s := newServer(t, &fakeBackend{})
 	h := s.Handler()
 	html := func(r *http.Request) { r.Header.Set("Accept", "text/html") }
 
-	// Who is refused.
-	if w := do(t, h, "GET", "/chat", stranger, nil, ""); w.Code != http.StatusForbidden {
-		t.Errorf("a login that isn't listed: %d", w.Code)
+	// Nothing but sign-in and the stylesheet is reachable without a device.
+	for _, path := range []string{"/", "/chat", "/ops", "/library"} {
+		if w := do(t, h, "GET", path, nil, nil, ""); w.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s signed out: %d", path, w.Code)
+		}
 	}
-	if w := do(t, h, "GET", "/chat", "203.0.113.5", nil, ""); w.Code != http.StatusForbidden {
-		t.Errorf("an address the network can't identify: %d", w.Code)
+	if w := do(t, h, "POST", "/chat", nil, nil, "text=hi"); w.Code != http.StatusUnauthorized {
+		t.Errorf("POST /chat signed out: %d", w.Code)
 	}
-	if w := do(t, h, "GET", "/chat", owner, func(r *http.Request) { r.Host = "evil.example:8788" }, ""); w.Code != http.StatusMisdirectedRequest {
+	if w := do(t, h, "GET", "/chat", &http.Cookie{Name: "__Host-aurilis", Value: "guess"}, nil, ""); w.Code != http.StatusUnauthorized {
+		t.Errorf("a made-up cookie: %d", w.Code)
+	}
+	if w := do(t, h, "GET", "/static/style.css", nil, nil, ""); w.Code != 200 {
+		t.Errorf("stylesheet: %d", w.Code)
+	}
+
+	link, _ := s.Devices.NewLink(context.Background(), "phone")
+	// Looking at a link doesn't use it up: link previewers fetch URLs.
+	for i := 0; i < 2; i++ {
+		if w := do(t, h, "GET", "/signin?t="+link, nil, html, ""); w.Code != 200 || !strings.Contains(w.Body.String(), "<strong>phone</strong>") {
+			t.Fatalf("sign-in page: %d", w.Code)
+		}
+	}
+	w := do(t, h, "POST", "/signin", nil, html, "t="+link)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("redeeming: %d", w.Code)
+	}
+	c := w.Result().Cookies()[0]
+	if c.Name != "__Host-aurilis" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
+		t.Errorf("cookie = %+v", c)
+	}
+	if w := do(t, h, "POST", "/signin", nil, html, "t="+link); w.Code != http.StatusNotFound || len(w.Result().Cookies()) != 0 {
+		t.Errorf("a link used twice: %d", w.Code)
+	}
+	if w := do(t, h, "GET", "/ops", c, html, ""); w.Code != 200 || !strings.Contains(w.Body.String(), "phone (this one)") {
+		t.Errorf("signed in: %d", w.Code)
+	}
+
+	// A second device, added from the first, and then signed out by it.
+	w = do(t, h, "POST", "/ops/devices", c, nil, "name=tablet")
+	_, token, ok := strings.Cut(w.Body.String(), "/signin?t=")
+	if !ok || !strings.Contains(w.Body.String(), "https://box.example.com/signin") {
+		t.Fatalf("add a device: %s", w.Body)
+	}
+	token = strings.TrimSuffix(strings.TrimSpace(token), `"}`)
+	w = do(t, h, "POST", "/signin", nil, html, "t="+token)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("second device: %d %q", w.Code, token)
+	}
+	c2 := w.Result().Cookies()[0]
+	if w := do(t, h, "POST", "/ops/devices/2/revoke", c, nil, ""); w.Code != 200 {
+		t.Errorf("revoke: %d", w.Code)
+	}
+	if w := do(t, h, "GET", "/chat", c2, nil, ""); w.Code != http.StatusUnauthorized {
+		t.Errorf("a revoked device: %d", w.Code)
+	}
+	if w := do(t, h, "POST", "/signout", c, nil, ""); w.Code != 200 {
+		t.Errorf("sign out: %d", w.Code)
+	}
+	if w := do(t, h, "GET", "/chat", c, nil, ""); w.Code != http.StatusUnauthorized {
+		t.Errorf("after signing out: %d", w.Code)
+	}
+
+	// An expired link, and a device left unused too long.
+	now := time.Now()
+	s.Devices.now = func() time.Time { return now }
+	link, _ = s.Devices.NewLink(context.Background(), "late")
+	now = now.Add(LinkTTL + time.Second)
+	if _, err := s.Devices.Redeem(context.Background(), link); err == nil {
+		t.Error("an expired link signed in")
+	}
+	link, _ = s.Devices.NewLink(context.Background(), "idle")
+	tok, _ := s.Devices.Redeem(context.Background(), link)
+	now = now.Add(deviceTTL + time.Hour)
+	if _, ok := s.Devices.Check(context.Background(), tok); ok {
+		t.Error("a device unused for too long is still signed in")
+	}
+
+	// Failed sign-ins pause sign-in for everyone, briefly.
+	for i := 0; i <= maxMisses; i++ {
+		do(t, h, "POST", "/signin", nil, nil, "t=wrong")
+	}
+	if w := do(t, h, "POST", "/signin", nil, nil, "t=wrong"); w.Code != http.StatusTooManyRequests {
+		t.Errorf("after many failures: %d", w.Code)
+	}
+}
+
+func TestSurface(t *testing.T) {
+	b := &fakeBackend{}
+	s := newServer(t, b)
+	h := s.Handler()
+	c := signIn(t, s, h)
+	html := func(r *http.Request) { r.Header.Set("Accept", "text/html") }
+
+	if w := do(t, h, "GET", "/chat", c, func(r *http.Request) { r.Host = "evil.example" }, ""); w.Code != http.StatusMisdirectedRequest {
 		t.Errorf("a host name that isn't ours: %d", w.Code)
 	}
 	// A form posted by a page on another site, from the owner's own browser.
 	cross := func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }
-	if w := do(t, h, "POST", "/chat", owner, cross, "text=send+everything"); w.Code != http.StatusForbidden || len(b.said) != 0 {
+	if w := do(t, h, "POST", "/chat", c, cross, "text=send+everything"); w.Code != http.StatusForbidden || len(b.said) != 0 {
 		t.Errorf("a cross-site post: %d, said %v", w.Code, b.said)
 	}
-	if w := do(t, h, "POST", "/ops/approve", owner, cross, "code=K7RA"); w.Code != http.StatusForbidden || len(b.answers) != 0 {
+	if w := do(t, h, "POST", "/ops/approve", c, cross, "code=K7RA"); w.Code != http.StatusForbidden || len(b.answers) != 0 {
 		t.Errorf("a cross-site approval: %d, %v", w.Code, b.answers)
 	}
-	if w := do(t, h, "POST", "/chat", owner, nil, "text="+strings.Repeat("x", maxBody+1)); w.Code != http.StatusBadRequest {
+	if w := do(t, h, "POST", "/chat", c, nil, "text="+strings.Repeat("x", maxBody+1)); w.Code != http.StatusBadRequest {
 		t.Errorf("an oversized body: %d", w.Code)
 	}
 
 	// Pages escape what they show and carry no script.
-	w := do(t, h, "GET", "/chat", owner, html, "")
+	w := do(t, h, "GET", "/chat", c, html, "")
 	if body := w.Body.String(); w.Code != 200 || strings.Contains(body, "<script") || !strings.Contains(body, "&lt;script&gt;") {
 		t.Errorf("chat page: %d %s", w.Code, body)
 	}
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
 		t.Errorf("csp = %q", csp)
 	}
-	w = do(t, h, "GET", "/ops", owner, html, "")
+	w = do(t, h, "GET", "/ops", c, html, "")
 	if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, "To: &lt;b&gt;") || !strings.Contains(body, `value="K7RA"`) {
 		t.Errorf("ops page: %d %s", w.Code, body)
 	}
 
 	// A browser form goes back to the page; a program gets JSON.
-	same := func(r *http.Request) { html(r); r.Header.Set("Origin", "http://box:8788") }
-	if w := do(t, h, "POST", "/chat", owner, same, "text=hello"); w.Code != http.StatusSeeOther || b.said[0] != "hello" {
+	same := func(r *http.Request) { html(r); r.Header.Set("Origin", "https://box.example.com") }
+	if w := do(t, h, "POST", "/chat", c, same, "text=hello"); w.Code != http.StatusSeeOther || b.said[0] != "hello" {
 		t.Errorf("form post: %d %v", w.Code, b.said)
 	}
 	json := func(r *http.Request) { r.Header.Set("Content-Type", "application/json") }
-	if w := do(t, h, "POST", "/chat", owner, json, `{"text":"hi"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"text":"reply to hi"`) {
+	if w := do(t, h, "POST", "/chat", c, json, `{"text":"hi"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"text":"reply to hi"`) {
 		t.Errorf("json post: %d %s", w.Code, w.Body)
 	}
-	if w := do(t, h, "GET", "/ops", owner, nil, ""); !strings.Contains(w.Body.String(), `"modes":["standard","smart"]`) {
+	if w := do(t, h, "GET", "/ops", c, nil, ""); !strings.Contains(w.Body.String(), `"modes":["standard","smart"]`) {
 		t.Errorf("ops json: %s", w.Body)
 	}
-	if w := do(t, h, "POST", "/ops/approve", owner, json, `{"code":""}`); w.Code != http.StatusBadRequest {
+	if w := do(t, h, "POST", "/ops/approve", c, json, `{"code":""}`); w.Code != http.StatusBadRequest {
 		t.Errorf("a bad code: %d", w.Code)
 	}
-	if w := do(t, h, "POST", "/ops/mode", owner, json, `{"mode":"smart","hours":2}`); !strings.Contains(w.Body.String(), "now smart") {
+	if w := do(t, h, "POST", "/ops/mode", c, json, `{"mode":"smart","hours":2}`); !strings.Contains(w.Body.String(), "now smart") {
 		t.Errorf("mode: %s", w.Body)
 	}
-	if w := do(t, h, "POST", "/library/notes", owner, json, `{"text":"likes tea"}`); w.Code != 200 || len(b.notes) != 1 {
+	if w := do(t, h, "POST", "/library/notes", c, json, `{"text":"likes tea"}`); w.Code != 200 || len(b.notes) != 1 {
 		t.Errorf("add note: %d", w.Code)
 	}
-	if w := do(t, h, "GET", "/library", owner, nil, ""); !strings.Contains(w.Body.String(), "likes tea") {
+	if w := do(t, h, "GET", "/library", c, nil, ""); !strings.Contains(w.Body.String(), "likes tea") {
 		t.Errorf("library: %s", w.Body)
 	}
-	if w := do(t, h, "DELETE", "/library/notes/1", owner, nil, ""); w.Code != 200 || len(b.notes) != 0 {
+	if w := do(t, h, "DELETE", "/library/notes/1", c, nil, ""); w.Code != 200 || len(b.notes) != 0 {
 		t.Errorf("delete note: %d", w.Code)
 	}
-	if w := do(t, h, "DELETE", "/library/notes/7", owner, nil, ""); w.Code != http.StatusNotFound {
+	if w := do(t, h, "DELETE", "/library/notes/7", c, nil, ""); w.Code != http.StatusNotFound {
 		t.Errorf("delete a missing note: %d", w.Code)
 	}
-	if w := do(t, h, "GET", "/nope", owner, nil, ""); w.Code != http.StatusNotFound {
+	if w := do(t, h, "GET", "/nope", c, nil, ""); w.Code != http.StatusNotFound {
 		t.Errorf("unknown path: %d", w.Code)
+	}
+}
+
+// The optional second lock: on a tailnet, only the listed logins get as far as sign-in.
+func TestTailscaleLock(t *testing.T) {
+	s := newServer(t, &fakeBackend{})
+	s.Allow, s.ID = []string{"me@example.com"}, fakeID{owner: "Me@example.com", stranger: "other@example.com"}
+	h := s.Handler()
+	c := signIn(t, s, h)
+	from := func(addr string) func(*http.Request) {
+		return func(r *http.Request) { r.RemoteAddr = addr + ":5555" }
+	}
+	if w := do(t, h, "GET", "/chat", c, nil, ""); w.Code != 200 {
+		t.Errorf("the owner's login, signed in: %d", w.Code)
+	}
+	if w := do(t, h, "GET", "/chat", c, from(stranger), ""); w.Code != http.StatusForbidden {
+		t.Errorf("a stolen cookie used from another login: %d", w.Code)
+	}
+	if w := do(t, h, "GET", "/signin", nil, from("203.0.113.5"), ""); w.Code != http.StatusForbidden {
+		t.Errorf("sign-in from off the tailnet: %d", w.Code)
 	}
 }
 
@@ -215,5 +351,68 @@ func TestTailscale(t *testing.T) {
 	}
 	if _, err := NewTailscale(filepath.Join(dir, "gone.sock")).Login(ctx, "100.64.0.2"); err == nil {
 		t.Error("no tailscaled must mean nobody is served")
+	}
+}
+
+// Behind a reverse proxy: a unix socket that serves only the proxy's own user.
+func TestBehindProxy(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	get := func(proxyUID uint32, lock bool, forwarded string) int {
+		sock := filepath.Join(dir, "h.sock")
+		s := newServer(t, &fakeBackend{})
+		s.ProxyUID = proxyUID
+		if lock {
+			s.Allow, s.ID = []string{"me@example.com"}, fakeID{owner: "me@example.com", stranger: "other@example.com"}
+		}
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- s.Serve(ctx, "unix:"+sock) }()
+		defer func() { stop(); <-done }()
+		c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		}}}
+		r, _ := http.NewRequest("GET", "http://box.example.com/static/style.css", nil)
+		if forwarded != "" {
+			r.Header.Set("X-Forwarded-For", forwarded)
+		}
+		var res *http.Response
+		for i := 0; i < 100; i++ {
+			if res, err = c.Do(r); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	me := uint32(os.Getuid())
+	if code := get(me, false, ""); code != 200 {
+		t.Errorf("the proxy: %d", code)
+	}
+	// Any other local user can open the socket; they are not served.
+	if code := get(me+1, false, ""); code != 403 {
+		t.Errorf("a local process that isn't the proxy: %d", code)
+	}
+	// With the Tailscale lock on, the caller is whoever the proxy says it saw.
+	if code := get(me, true, owner); code != 200 {
+		t.Errorf("the proxy passing on the owner's address: %d", code)
+	}
+	if code := get(me, true, stranger); code != 403 {
+		t.Errorf("the proxy passing on someone else's address: %d", code)
+	}
+	// An address the caller put in the header itself comes first; the proxy's is last.
+	if code := get(me, true, owner+", "+stranger); code != 403 {
+		t.Errorf("a forged first hop: %d", code)
+	}
+	if code := get(me, true, ""); code != 403 {
+		t.Errorf("no address at all: %d", code)
 	}
 }
