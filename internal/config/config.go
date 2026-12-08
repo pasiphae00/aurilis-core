@@ -1,0 +1,252 @@
+// Package config reads the daemon's configuration: one TOML file, checked strictly.
+//
+// Secrets never go in the config. The model provider's credentials come from the
+// environment (ANTHROPIC_API_KEY, or a profile from `ant auth login`); key files live under
+// secrets/ in the home directory.
+package config
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Duration is a time.Duration written as text: "30s", "24h".
+type Duration time.Duration
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (d *Duration) UnmarshalText(b []byte) error {
+	v, err := time.ParseDuration(string(b))
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// D is d as a time.Duration.
+func (d Duration) D() time.Duration { return time.Duration(d) }
+
+// Config is the whole file.
+type Config struct {
+	Assistant Assistant       `toml:"assistant"`
+	Modes     map[string]Mode `toml:"modes"`
+	Guard     Guard           `toml:"guard"`
+	Session   Session         `toml:"session"`
+	Web       Web             `toml:"web"`
+	Control   Control         `toml:"control"`
+	HTTP      HTTP            `toml:"http"`
+
+	// Home is the directory the daemon keeps its state in. Not in the file: it comes from
+	// AURILIS_HOME.
+	Home string `toml:"-"`
+}
+
+// Assistant is who the assistant is and who it works for.
+type Assistant struct {
+	Name        string `toml:"name"`
+	Timezone    string `toml:"timezone"`     // IANA name; the owner's
+	DefaultMode string `toml:"default_mode"` // a key of [modes]
+}
+
+// Mode is one way to run the conversation (RFC 0002).
+type Mode struct {
+	Model     string   `toml:"model"`
+	Effort    string   `toml:"effort"`
+	Speed     string   `toml:"speed"`     // "standard" or "fast"
+	Advisor   string   `toml:"advisor"`   // a stronger model consulted mid-turn; "" for none
+	Fallbacks bool     `toml:"fallbacks"` // re-serve a declined request on another model
+	Lapse     Duration `toml:"lapse"`     // back to the default mode after this long
+}
+
+// Guard configures the checks (RFC 0003).
+type Guard struct {
+	Policy Check `toml:"policy"`
+	Facts  Check `toml:"facts"`
+}
+
+// Check is one guard's model call.
+type Check struct {
+	Enabled bool     `toml:"enabled"`
+	Model   string   `toml:"model"`
+	Effort  string   `toml:"effort"`
+	Timeout Duration `toml:"timeout"`
+	// Jurisdiction is the law the policy check assumes ("New York, United States").
+	// Policy only.
+	Jurisdiction string `toml:"jurisdiction"`
+}
+
+// Session is when a conversation rolls over.
+type Session struct {
+	Idle           Duration `toml:"idle"`
+	MaxMessages    int      `toml:"max_messages"`
+	RolloverTokens int64    `toml:"rollover_tokens"`
+}
+
+// Web is the model's hosted web tools.
+type Web struct {
+	Search  bool `toml:"search"`
+	Fetch   bool `toml:"fetch"`
+	MaxUses int  `toml:"max_uses"` // per model call
+}
+
+// Control is the local socket the CLI talks to (RFC 0007).
+type Control struct {
+	Socket string `toml:"socket"` // default: control.sock in the home directory
+	// AllowUIDs are the users, besides the daemon's own, who may connect. Everyone listed
+	// can act as the owner.
+	AllowUIDs []uint32 `toml:"allow_uids"`
+	// ShowCodes sends approval codes over the socket. Turn it off once another owner
+	// channel (a phone) carries them, to make approving need that second device.
+	ShowCodes bool `toml:"show_codes"`
+}
+
+// Default is the configuration with nothing in the file.
+func Default() Config {
+	return Config{
+		Assistant: Assistant{Name: "Aurilis", Timezone: "UTC", DefaultMode: "standard"},
+		Modes: map[string]Mode{
+			"standard": {Model: "claude-opus-5-5", Effort: "medium", Fallbacks: true},
+		},
+		Guard: Guard{
+			Policy: Check{Enabled: true, Model: "claude-haiku-5-5", Timeout: Duration(15 * time.Second)},
+			Facts:  Check{Enabled: true, Model: "claude-haiku-5-5", Timeout: Duration(8 * time.Second)},
+		},
+		Session: Session{Idle: Duration(8 * time.Hour), MaxMessages: 400, RolloverTokens: 400_000},
+		Web:     Web{Search: true, Fetch: true, MaxUses: 12},
+		Control: Control{ShowCodes: true},
+		HTTP:    HTTP{TailscaleSocket: "/run/tailscale/tailscaled.sock"},
+	}
+}
+
+// Home is the state directory: $AURILIS_HOME, else ~/.aurilis.
+func Home(env func(string) string) (string, error) {
+	if h := env("AURILIS_HOME"); h != "" {
+		return filepath.Abs(h)
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("config: no home directory; set AURILIS_HOME: %w", err)
+	}
+	return filepath.Join(h, ".aurilis"), nil
+}
+
+// Load reads the configuration: $AURILIS_CONFIG, else config.toml in the home directory.
+// A missing file is the defaults. An unknown key is an error, so a typo can't silently
+// leave a setting at its default.
+// HTTP is the web surface (RFC 0008): /chat, /ops and /library. Off unless Listen is set.
+type HTTP struct {
+	// Listen is an address on the private network, "100.64.0.1:8788". Empty: no listener.
+	Listen string `toml:"listen"`
+	// Hosts are the names a request may address the daemon by ("box:8788"). A request for
+	// any other Host is refused, so a hostile DNS name can't point a browser here.
+	Hosts []string `toml:"hosts"`
+	// AllowLogins are the Tailscale logins served. Everyone listed is the owner.
+	AllowLogins []string `toml:"allow_logins"`
+	// TailscaleSocket is tailscaled's local API, asked who is connecting.
+	TailscaleSocket string `toml:"tailscale_socket"`
+}
+
+func Load(env func(string) string) (Config, error) {
+	cfg := Default()
+	home, err := Home(env)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Home = home
+	path := env("AURILIS_CONFIG")
+	if path == "" {
+		path = filepath.Join(home, "config.toml")
+	}
+	// A file's [modes] replaces the default set rather than adding to it.
+	var probe struct {
+		Modes map[string]toml.Primitive `toml:"modes"`
+	}
+	if _, err := toml.DecodeFile(path, &probe); err == nil && len(probe.Modes) > 0 {
+		cfg.Modes = nil
+	}
+	md, err := toml.DecodeFile(path, &cfg)
+	switch {
+	case os.IsNotExist(err):
+	case err != nil:
+		return cfg, fmt.Errorf("config: %s: %w", path, err)
+	default:
+		if extra := md.Undecoded(); len(extra) > 0 {
+			keys := make([]string, len(extra))
+			for i, k := range extra {
+				keys[i] = k.String()
+			}
+			sort.Strings(keys)
+			return cfg, fmt.Errorf("config: %s: unknown setting%s: %s", path, plural(len(keys)), strings.Join(keys, ", "))
+		}
+	}
+	if cfg.Control.Socket == "" {
+		cfg.Control.Socket = filepath.Join(home, "control.sock")
+	}
+	return cfg, cfg.Validate()
+}
+
+var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+
+// Validate reports the first thing wrong with the configuration.
+func (c Config) Validate() error {
+	if c.Assistant.Name == "" || strings.ContainsAny(c.Assistant.Name, "\r\n<>") {
+		return fmt.Errorf("config: [assistant] name must be one line of plain text")
+	}
+	if _, err := time.LoadLocation(c.Assistant.Timezone); err != nil {
+		return fmt.Errorf("config: [assistant] timezone %q: %w", c.Assistant.Timezone, err)
+	}
+	def, ok := c.Modes[c.Assistant.DefaultMode]
+	if !ok {
+		return fmt.Errorf("config: [assistant] default_mode %q has no [modes.%s]", c.Assistant.DefaultMode, c.Assistant.DefaultMode)
+	}
+	if def.Lapse != 0 {
+		return fmt.Errorf("config: [modes.%s] is the default, so it can't have a lapse", c.Assistant.DefaultMode)
+	}
+	for name, m := range c.Modes {
+		switch {
+		case m.Model == "":
+			return fmt.Errorf("config: [modes.%s] needs a model", name)
+		case !efforts[m.Effort]:
+			return fmt.Errorf("config: [modes.%s] effort %q isn't one of low, medium, high, xhigh, max", name, m.Effort)
+		case m.Speed != "" && m.Speed != "standard" && m.Speed != "fast":
+			return fmt.Errorf(`config: [modes.%s] speed must be "standard" or "fast"`, name)
+		case m.Lapse < 0:
+			return fmt.Errorf("config: [modes.%s] lapse can't be negative", name)
+		}
+	}
+	for name, g := range map[string]Check{"policy": c.Guard.Policy, "facts": c.Guard.Facts} {
+		if !g.Enabled {
+			continue
+		}
+		if g.Model == "" || g.Timeout <= 0 || !efforts[g.Effort] {
+			return fmt.Errorf("config: [guard.%s] needs a model, a timeout and a valid effort", name)
+		}
+	}
+	if c.Session.Idle <= 0 || c.Session.MaxMessages < 2 {
+		return fmt.Errorf("config: [session] idle and max_messages must be positive")
+	}
+	if h := c.HTTP; h.Listen != "" {
+		if _, _, err := net.SplitHostPort(h.Listen); err != nil {
+			return fmt.Errorf("config: [http] listen must be address:port: %v", err)
+		}
+		// With nobody listed the surface would serve nobody; say so rather than start it.
+		if len(h.Hosts) == 0 || len(h.AllowLogins) == 0 || h.TailscaleSocket == "" {
+			return fmt.Errorf("config: [http] needs hosts, allow_logins and tailscale_socket when listen is set")
+		}
+	}
+	return nil
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}

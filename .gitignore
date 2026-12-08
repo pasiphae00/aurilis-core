@@ -1,0 +1,8 @@
+/bin/
+/dist/
+*.db
+*.db-wal
+*.db-shm
+config.toml
+secrets/
+.DS_Store

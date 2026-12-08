@@ -1,0 +1,51 @@
+# systemd unit for the Aurilis daemon, as a system service under its own user.
+# deploy/install.sh installs it. State is in /var/lib/aurilis, configuration in
+# /etc/aurilis/config.toml, credentials in /etc/aurilis/env.
+[Unit]
+Description=Aurilis daemon
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=aurilis
+Group=aurilis
+Environment=AURILIS_HOME=/var/lib/aurilis
+Environment=AURILIS_CONFIG=/etc/aurilis/config.toml
+EnvironmentFile=/etc/aurilis/env
+ExecStart=/usr/local/bin/aurilisd
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+
+StateDirectory=aurilis
+StateDirectoryMode=0700
+# The control socket lives here so the users in [control] allow_uids can reach it.
+RuntimeDirectory=aurilis
+RuntimeDirectoryMode=0755
+
+# The daemon needs its state directory and the network, and nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

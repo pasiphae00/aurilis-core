@@ -1,0 +1,65 @@
+# Aurilis configuration. Copy to ~/.aurilis/config.toml (or $AURILIS_HOME/config.toml).
+# Every key is optional; what is shown is the default unless a comment says otherwise.
+# An unknown key is an error, so a typo can't silently do nothing.
+# `aurilisd check` reads this file and reports what's wrong.
+
+[assistant]
+name = "Aurilis"          # what the assistant calls itself
+timezone = "UTC"          # yours, as an IANA name: "America/New_York"
+default_mode = "standard"
+
+# Modes: what the conversation runs on. `aurilis mode NAME` switches.
+# Defining any [modes.*] here replaces the built-in list, so keep `standard`.
+[modes.standard]
+model = "claude-opus-5-5"
+effort = "medium"
+fallbacks = true          # if the model declines a request, the provider re-serves it on another
+
+# Examples, not defaults:
+# [modes.smart]
+# model = "claude-fable-5-2"
+# effort = "high"
+# lapse = "4h"            # back to the default after this long
+#
+# [modes.fast]
+# model = "claude-opus-5-5"
+# speed = "fast"
+# lapse = "1h"
+#
+# [modes.thrifty]
+# model = "claude-sonnet-5-5"
+# advisor = "claude-opus-5-5"   # a stronger model the main one can consult mid-turn
+
+[guard.policy]            # checks actions (and some requests) against the law where you are
+enabled = true
+model = "claude-haiku-5-5"
+timeout = "15s"
+jurisdiction = ""         # not a default: set yours, e.g. "New York, United States"
+
+[guard.facts]             # checks replies for unverified claims about the changing world
+enabled = true
+model = "claude-haiku-5-5"
+timeout = "8s"
+
+[session]
+idle = "8h"               # a conversation idle this long starts fresh, with a recap
+max_messages = 400
+rollover_tokens = 400000
+
+[web]                     # the provider's hosted web tools
+search = true
+fetch = true
+max_uses = 12             # per model call
+
+[control]
+# socket = "/path/to/control.sock"   # default: control.sock in the home directory
+# allow_uids = [501]                 # other local users who may act as the owner
+show_codes = true         # false: approval codes are never shown on the socket
+
+# The web surface: /chat, /ops and /library, for other devices on your private network.
+# Off unless `listen` is set. Callers are identified by Tailscale, not by a password.
+# [http]
+# listen = "100.64.0.1:8788"             # this machine's Tailscale address
+# hosts = ["box:8788", "100.64.0.1:8788"] # the names you will type to reach it
+# allow_logins = ["you@example.com"]      # Tailscale logins that are the owner
+# tailscale_socket = "/run/tailscale/tailscaled.sock"

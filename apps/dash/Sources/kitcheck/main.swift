@@ -1,0 +1,73 @@
+import AurilisKit
+import Foundation
+
+// Checks for AurilisKit, as a plain executable: `swift run kitcheck`.
+// With a socket path it also talks to a running daemon: `swift run kitcheck ~/.aurilis/control.sock`.
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    if !ok {
+        failures += 1
+        print("FAIL: \(what)")
+    }
+}
+
+// Lines exactly as the Go daemon writes them (internal/control), captured from a real run.
+let status = #"{"name":"Aurilis","version":"0.1.0","started":"2026-12-07T04:13:01.178819-05:00","mode":"standard (claude-opus-5-5)","approvals":1,"waiting":0,"guards":["policy","facts"],"tools":8,"jobs":[{"name":"approvals","every":"30s","last_run":"2026-12-07T04:13:01.2-05:00","runs":1,"failures":0},{"name":"reminders","every":"20s","last_error":"disk full","runs":3,"failures":1}],"today":null}"#
+let approvals = #"[{"code":"K7RA","batch":3,"item":1,"tool":"mail_send","summary":"To: bob@example.com\n\nhi\nAction 0123456789ab","expires":"2026-12-07 04:43 EST"},{"batch":3,"item":2,"tool":"t","summary":"s","expires":"e"}]"#
+let message = #"{"id":7,"at":"2026-12-07T09:00:00Z","kind":"reminder","text":"⏰ stand up"}"#
+
+do {
+    let d = controlDecoder()
+    let s = try d.decode(Status.self, from: Data(status.utf8))
+    check(s.name == "Aurilis" && s.approvals == 1 && s.guards == ["policy", "facts"] && s.today == nil, "status fields")
+    check(s.jobs.count == 2 && s.jobs[1].lastError == "disk full" && s.jobs[0].lastRun != nil && s.jobs[1].lastRun == nil, "job states")
+    // 04:13:01.178819 at -05:00 is 09:13:01.178819 UTC.
+    check(abs(s.started.timeIntervalSince1970 - 1_796_634_781.178819) < 0.001, "a Go timestamp with microseconds: \(s.started.timeIntervalSince1970)")
+
+    let a = try d.decode([Approval].self, from: Data(approvals.utf8))
+    check(a.count == 2 && a[0].code == "K7RA" && a[1].code == nil && a[0].id == "3.1", "approvals, with and without a code")
+
+    let m = try d.decode(Message.self, from: Data(message.utf8))
+    check(m.id == 7 && m.text == "⏰ stand up", "a pushed message")
+
+    let req = try JSONEncoder().encode(Request.approve("K7RA", pick: "only 1"))
+    let obj = try JSONSerialization.jsonObject(with: req) as? [String: String]
+    check(obj == ["cmd": "approve", "code": "K7RA", "pick": "only 1"], "a request carries only the fields that are set")
+
+    check(defaultSocketPath(environment: ["AURILIS_HOME": "/x"]) == "/x/control.sock", "socket path from AURILIS_HOME")
+    check(defaultSocketPath(environment: ["AURILIS_SOCKET": "/s", "AURILIS_HOME": "/x"]) == "/s", "AURILIS_SOCKET wins")
+} catch {
+    check(false, "decoding threw: \(error)")
+}
+
+do {
+    _ = try ControlClient(path: "/nonexistent/control.sock")
+    check(false, "connecting to nothing must fail")
+} catch let e as ControlError {
+    check(e == .notRunning("/nonexistent/control.sock"), "a missing socket is reported as not running")
+} catch {
+    check(false, "unexpected error: \(error)")
+}
+
+if CommandLine.arguments.count > 1 {
+    do {
+        let c = try ControlClient(path: CommandLine.arguments[1])
+        let s: Status = try c.send(.status)
+        let a: [Approval] = try c.send(.approvals)
+        let mode: TextReply = try c.send(.mode())
+        check(s.name == c.hello.name && s.version == c.hello.version, "status agrees with hello")
+        do {
+            try c.send(Request(cmd: "nonsense"))
+            check(false, "an unknown command must be an error")
+        } catch let e as ControlError {
+            check(e == .daemon(#"unknown command "nonsense""#), "the daemon's error text comes through: \(e)")
+        }
+        print("live: \(c.hello.name) \(c.hello.version), \(s.tools) tools, \(a.count) approvals, mode \(mode.text.split(separator: "\n")[0])")
+    } catch {
+        check(false, "live check: \(error.localizedDescription)")
+    }
+}
+
+print(failures == 0 ? "kitcheck: ok" : "kitcheck: \(failures) failed")
+exit(failures == 0 ? 0 : 1)
