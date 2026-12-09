@@ -35,9 +35,12 @@ const Usage = `aurilis: talk to the Aurilis daemon on this machine
   aurilis mode smart --hours 4     switch it
   aurilis checks                   what the guards flagged lately
   aurilis web link [NAME]          a one-time link that signs a browser in to the web pages
+  aurilis secret set NAME          save a credential for extensions to use; you type it unseen
+  aurilis secret list              which are saved, and which extensions are given each
+  aurilis secret delete NAME
   aurilis version
 
-  --json           print status, approvals and checks as JSON
+  --json           print status, approvals, checks and secret list as JSON
   --instance NAME  the installed instance to talk to (/run/aurilis-NAME/control.sock)
   --socket PATH    the daemon's control socket (default: $AURILIS_SOCKET, else
                    control.sock under $AURILIS_HOME, else ~/.aurilis)
@@ -161,6 +164,7 @@ var commands = map[string]func(*control.Client, command, io.Reader, io.Writer) e
 	"mode":      mode,
 	"checks":    checks,
 	"web":       webLink,
+	"secret":    secrets,
 }
 
 // text sends a command whose answer is a line of text, and prints it.

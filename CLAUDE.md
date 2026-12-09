@@ -16,4 +16,7 @@ Read `PRINCIPLES.md` and `rfcs/0001-architecture.md` first.
 - The control protocol has two implementations, `internal/control` and
   `apps/dash/Sources/AurilisKit`. Change both, and `kitcheck`.
 - No host names, people or credentials in the repository.
+- `make dev` runs a throwaway daemon in `.dev/` on a stand-in model (`docs/development.md`).
+- A credential's value never goes in the database, a log line, an error, or a reply on the
+  control socket (RFC 0012).
 - The Mac app builds with Command Line Tools only: no `@State`, no Swift Testing.

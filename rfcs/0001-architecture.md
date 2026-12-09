@@ -41,7 +41,7 @@ The assistant's name is configuration. "Aurilis" is the product.
 `cmd/` holds one small `main` per program. Everything else is under `internal/`, one package
 per responsibility, and dependencies point one way:
 
-    textsafe, store, llm            leaves: no Aurilis imports beyond each other
+    textsafe, store, llm, secret    leaves: no Aurilis imports beyond each other
     approval, tool, usage, route, session, guard, channel, sched, extension
     agent                           the turn pipeline
     module/*                        features: tools, tables, jobs
@@ -51,7 +51,9 @@ per responsibility, and dependencies point one way:
     cli                             the aurilis command
 
 4. Only `internal/llm/anthropic` MAY import a model provider's SDK. Everything else sees
-   `llm.Client`.
+   `llm.Client`. `internal/llm/offline` is a stand-in that calls nothing, for development
+   (`aurilisd offline`); with it the guards and the provider's web tools are off, and
+   `aurilis status` says so.
 5. Only `internal/daemon` MAY import modules by name.
 6. A tool that isn't a module is an extension. The daemon MUST NOT trust an extension to
    describe itself (RFC 0011).

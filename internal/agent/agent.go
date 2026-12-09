@@ -66,6 +66,9 @@ type Deps struct {
 	// Opening supplies standing context for a fresh conversation (saved notes, say). Each
 	// returns a paragraph, or "" for nothing.
 	Opening []func(context.Context) string
+	// Scrub takes the owner's saved credentials out of text before the model reads it
+	// (RFC 0012). nil changes nothing.
+	Scrub func(string) string
 }
 
 // Result is what a turn produced.
@@ -637,12 +640,13 @@ func (a *Agent) runTool(ctx context.Context, r run, call llm.Block, private bool
 	if err != nil {
 		// A tool that carries a stranger's words can carry them in its errors too: they are
 		// wrapped for the model and kept out of the log.
+		msg := a.scrub(err.Error())
 		if t.Untrusted {
 			a.Log.Warn("tool: failed", "tool", t.Name)
-			return fail(textsafe.Wrap("tool:"+t.Name, err.Error()))
+			return fail(textsafe.Wrap("tool:"+t.Name, msg))
 		}
-		a.Log.Warn("tool: failed", "tool", t.Name, "error", err)
-		return fail(err.Error())
+		a.Log.Warn("tool: failed", "tool", t.Name, "error", msg)
+		return fail(msg)
 	}
 	a.Log.Info("tool: ok", "tool", t.Name, "ms", time.Since(started).Milliseconds())
 	if t.Approval != tool.Never {
@@ -651,6 +655,14 @@ func (a *Agent) runTool(ctx context.Context, r run, call llm.Block, private bool
 		_ = a.DB.Audit(ctx, now, "action.auto_approved", map[string]any{"tool": t.Name, "kind": string(r.kind)})
 	}
 	return llm.ResultBlock(call.ID, a.render(t, out), false)
+}
+
+// scrub is text with any saved credential taken out.
+func (a *Agent) scrub(s string) string {
+	if a.Scrub == nil {
+		return s
+	}
+	return a.Scrub(s)
 }
 
 // render is a tool's result as the model reads it: JSON, cut to size, and wrapped as data
@@ -664,6 +676,7 @@ func (a *Agent) render(t tool.Tool, out any) string {
 		}
 		s = string(b)
 	}
+	s = a.scrub(s)
 	if len(s) > a.cfg.MaxToolResult {
 		s = s[:a.cfg.MaxToolResult] + "\n[result truncated]"
 	}

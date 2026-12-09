@@ -186,8 +186,9 @@ func TestExtension(t *testing.T) {
 	cfg.Control.Socket = filepath.Join(home, "control.sock")
 	cfg.Guard.Policy.Enabled, cfg.Guard.Facts.Enabled = false, false
 	cfg.Extensions = map[string]config.Extension{
-		"demo": {Command: []string{self}, PassEnv: []string{exttest.Env}, Tools: map[string]config.ExtensionTool{
+		"demo": {Command: []string{self}, PassEnv: []string{exttest.Env}, Secrets: []string{"demo_token"}, Tools: map[string]config.ExtensionTool{
 			"echo":        {Acts: &no, Private: &no, Approval: "never"},
+			"leak":        {Acts: &no, Private: &no, Approval: "never"},
 			"environment": {Acts: &no, Private: &no, Approval: "never"},
 		}},
 		"broken": {Command: []string{"/nonexistent/extension"}},
@@ -217,10 +218,10 @@ func TestExtension(t *testing.T) {
 	if broken.Running || broken.Tools != 0 || !strings.Contains(broken.Error, "couldn't start") {
 		t.Errorf("broken = %+v", broken)
 	}
-	if !demo.Running || demo.Tools != 8 {
+	if !demo.Running || demo.Tools != 9 || !strings.Contains(strings.Join(demo.Notes, "\n"), "aurilis secret set demo_token") {
 		t.Errorf("demo = %+v", demo)
 	}
-	if !note.Running || note.Tools != 7 || !strings.Contains(strings.Join(note.Notes, "\n"), `"save" left out`) {
+	if !note.Running || note.Tools != 8 || !strings.Contains(strings.Join(note.Notes, "\n"), `"save" left out`) {
 		t.Errorf("note = %+v", note)
 	}
 
@@ -257,6 +258,70 @@ func TestExtension(t *testing.T) {
 	event := last.Messages[len(last.Messages)-1].Content[0].Text
 	if !strings.Contains(event, "completed:\n<untrusted source=\"tool:demo_send\">\n\"sent: hello\"\n</untrusted>") {
 		t.Errorf("the outcome the model saw:\n%s", event)
+	}
+
+	// Credentials (RFC 0012). The owner saves one from the command line, piped or typed
+	// unseen; the extension that was granted it finds it as a file, and no other does.
+	cli := func(stdin string, args ...string) string {
+		t.Helper()
+		var out, errb bytes.Buffer
+		env := func(k string) string {
+			if k == "AURILIS_HOME" {
+				return home
+			}
+			return ""
+		}
+		if code := cli.Run(args, env, strings.NewReader(stdin), &out, &errb); code != 0 {
+			t.Fatalf("aurilis %v: exit %d: %s", args, code, errb.String())
+		}
+		return out.String()
+	}
+	const token = "tok-3f9a-not-for-the-model"
+	if got := cli(token+"\n", "secret", "set", "demo_token"); got != "Saved demo_token. Given to: demo.\n" {
+		t.Errorf("secret set = %q", got)
+	}
+	if got := cli("spare-value\n", "secret", "set", "spare"); !strings.Contains(got, "No extension is given it yet") {
+		t.Errorf("secret set spare = %q", got)
+	}
+	if got := cli("", "secret", "list"); !strings.Contains(got, "demo_token: saved ") || !strings.Contains(got, "given to demo") || strings.Contains(got, token) {
+		t.Errorf("secret list = %q", got)
+	}
+	if st, err := os.Stat(filepath.Join(home, "secrets", "demo_token")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("the stored credential: %v %v", st, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "extensions", "note", "secrets", "demo_token")); err == nil {
+		t.Error("an extension that wasn't granted the credential has it")
+	}
+	// The extension can read it. If it hands it back, the model still doesn't see it.
+	script.On("owner", llmtest.Call("demo_leak", map[string]string{}), llmtest.Say("Looked."))
+	if _, err := d.Say(ctx, "what were you given?"); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastResult(script); !strings.Contains(got, "demo_token=[credential demo_token removed]") || strings.Contains(got, "spare") {
+		t.Errorf("what the model saw of the credentials:\n%s", got)
+	}
+	// Pasted into the conversation, it goes neither to the model nor into the transcript.
+	script.On("owner", llmtest.Say("Don't paste that here."))
+	if _, err := d.Say(ctx, "my token is "+token); err != nil {
+		t.Fatal(err)
+	}
+	if sent := script.Calls[len(script.Calls)-1].Messages; strings.Contains(sent[len(sent)-1].Content[0].Text, token) {
+		t.Error("the model was sent a credential the owner pasted")
+	}
+	for table, column := range map[string]string{"transcript": "text", "messages": "content", "audit": "detail"} {
+		var n int
+		if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE instr(`+column+`, ?) > 0`, token).Scan(&n); err != nil || n != 0 {
+			t.Errorf("the credential is in %s %d time(s) (%v)", table, n, err)
+		}
+	}
+	if st, _ := d.Status(ctx); strings.Contains(strings.Join(st.Extensions[1].Notes, "\n"), "isn't saved yet") {
+		t.Errorf("the note about a missing credential outlived it: %v", st.Extensions[1].Notes)
+	}
+	if got := cli("", "secret", "delete", "demo_token"); got != "Deleted demo_token.\n" {
+		t.Errorf("secret delete = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, "extensions", "demo", "secrets", "demo_token")); err == nil {
+		t.Error("a deleted credential is still with the extension")
 	}
 	if script.Remaining() != 0 {
 		t.Errorf("%d scripted steps unused", script.Remaining())

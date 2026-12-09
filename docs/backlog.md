@@ -15,15 +15,19 @@ owner, then the surfaces.
   keeps as they came. Whether that text reaches the model outside the untrusted wrapper of
   RFC 0003 hasn't been traced. If it does, the RFC names the exception or a hosted web
   call marks the session.
+- **The mail extension** against a real IMAP and SMTP server.
+- **The installer** copying the shipped extensions: `deploy/install_test.sh` runs only on
+  Linux and wasn't run after that change.
 - **The Mac app** builds and its client is checked against a live daemon; the panel itself
   has not been looked at on screen.
 
 ## The engine's boundary
 
-- **Connections.** A store for the owner's connected accounts (OAuth tokens, keys, cards)
-  that tools can use and the model can never read. Extensions get secrets through
-  `pass_env` until it exists. It is engine, not a feature: every tool that acts for the
-  owner depends on it. Needs an RFC.
+- **Signing in with a provider.** Credentials the owner types are kept (RFC 0012). What
+  isn't built is OAuth: the daemon running the consent flow and handing extensions
+  short-lived tokens, so "connect my Google account" is a link to open, not an app
+  password to make. Also the system keystores, and saving a credential from the web
+  surface. See RFC 0012, "Not built".
 - **The owner's profile.** The personal information the agent works from (who they are,
   addresses, preferences), as something structured the owner can see and correct, beside
   free-form notes.
@@ -40,8 +44,10 @@ owner, then the surfaces.
 
 Each of these is an extension unless it turns out to need the engine's tables.
 
-- Mail (read, search, draft, send with approval). The first one: it is what the product is
-  for, and it uses every safety rule at once.
+- Mail is built (`extensions/mail`: search, read, send with approval, over IMAP and SMTP)
+  and tested against stand-ins for the servers. **It has not been run against a real
+  mailbox.** Still to do: drafts, attachments, folders other than by name, marking as
+  read, and a copy in Sent for providers that don't keep one.
 - Calendar.
 - Scheduled tasks, starting with a morning brief (`agent.Task` exists; nothing schedules
   one yet).

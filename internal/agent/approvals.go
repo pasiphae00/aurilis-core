@@ -166,11 +166,13 @@ func (a *Agent) runItem(ctx context.Context, it approval.Action, code string) (i
 	}
 	out, err := t.Run(ctx, it.Input, tool.Call{Turn: tool.FollowUp, Now: now})
 	if err != nil {
-		o, claimed, ferr := fail(err.Error(), true, fmt.Sprintf("That failed (%s): %s", code, err))
+		msg := a.scrub(err.Error())
+		o, claimed, ferr := fail(msg, true, fmt.Sprintf("That failed (%s): %s", code, msg))
 		o.wrap = t.Untrusted
 		return o, claimed, ferr
 	}
 	detail, _ := json.Marshal(out)
+	detail = []byte(a.scrub(string(detail)))
 	if len(detail) > 500 {
 		detail = detail[:500]
 	}

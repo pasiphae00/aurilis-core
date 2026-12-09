@@ -28,3 +28,4 @@ directory. The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as 
 | 0009 | Signing in |
 | 0010 | Deployment and hosting |
 | 0011 | Extensions |
+| 0012 | Credentials |

@@ -26,6 +26,9 @@ type Backend interface {
 	Approvals(ctx context.Context) ([]Approval, error)
 	Checks(ctx context.Context) (Checks, error)
 	WebLink(ctx context.Context, name string) (string, error)
+	Secrets(ctx context.Context) ([]Secret, error)
+	SetSecret(ctx context.Context, name, value string) (string, error)
+	DeleteSecret(ctx context.Context, name string) (string, error)
 	Subscribe(ctx context.Context) (backlog []channel.Message, next <-chan channel.Message, cancel func(), err error)
 }
 
@@ -156,6 +159,16 @@ func (s *Server) serve(ctx context.Context, c net.Conn) {
 		case CmdWebLink:
 			var t string
 			t, err = s.Backend.WebLink(ctx, req.Text)
+			out = Text{t}
+		case CmdSecrets:
+			out, err = s.Backend.Secrets(ctx)
+		case CmdSecretSet:
+			var t string
+			t, err = s.Backend.SetSecret(ctx, req.Name, req.Value)
+			out = Text{t}
+		case CmdSecretDelete:
+			var t string
+			t, err = s.Backend.DeleteSecret(ctx, req.Name)
 			out = Text{t}
 		case CmdStatus:
 			out, err = s.Backend.Status(ctx)

@@ -31,6 +31,9 @@ Requests carry `cmd`:
 | `mode` | `mode`, `hours` | `{text}`; no `mode` asks |
 | `checks` | | recent guard results |
 | `listen` | | `{text}`; then `message` lines as they happen |
+| `secrets` | | saved credentials: name, when changed, which extensions are given it |
+| `secret_set` | `name`, `value` | `{text}`. The value is never sent back (RFC 0012) |
+| `secret_delete` | `name` | `{text}` |
 
 Replies carry `type`: `result` (with `data`), `error` (with `error`), or `message` (with
 `message`, only after `listen`).
@@ -38,7 +41,8 @@ Replies carry `type`: `result` (with `data`), `error` (with `error`), or `messag
 5. Commands on one connection are answered in order, one at a time.
 6. The protocol number changes only when an existing message changes meaning. New commands
    and new fields don't change it; clients MUST ignore fields they don't know.
-7. Error text is the daemon's own. It MUST NOT carry model output or third-party text.
+7. Error text is the daemon's own. It MUST NOT carry model output, third-party text, or a
+   credential's value.
 8. `internal/control` (Go) and `apps/dash/Sources/AurilisKit` (Swift) are the two
    implementations and MUST stay in step; `kitcheck` decodes lines from the Go encoder.
 

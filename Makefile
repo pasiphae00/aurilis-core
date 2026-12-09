@@ -1,6 +1,6 @@
 # Aurilis. `make` builds, `make check` is what must pass before a commit.
 
-.PHONY: build check test fmt dash dist install clean
+.PHONY: build check test fmt dev dash dist install clean
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
@@ -14,6 +14,11 @@ test:
 
 fmt:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "run gofmt -w on the files above"; exit 1; }
+
+# A daemon for development, with its state in .dev/ and a stand-in for the model.
+# `make dev MODEL=live` uses the real one. Talk to it with dev/aurilis.
+dev:
+	./dev/run.sh $(or $(MODEL),offline)
 
 # The macOS app. Needs the Swift toolchain (Command Line Tools is enough).
 dash:

@@ -43,9 +43,10 @@ The owner decided to install the extension. That is the only thing it is trusted
 ## The process
 
 12. The extension runs as the daemon's user, with an environment the daemon builds: `PATH`,
-    `LANG`, `TZ`, a `HOME` that is a directory of its own under the daemon's home, and the
-    variables the owner lists in `pass_env`. It gets nothing else of the daemon's, and
-    `pass_env` MUST NOT name the model provider's credentials.
+    `LANG`, `TZ`, a `HOME` that is a directory of its own under the daemon's home,
+    `AURILIS_SECRETS` (the credentials it was granted, RFC 0012), and the variables the
+    owner lists in `pass_env`. It gets nothing else of the daemon's, and `pass_env` MUST NOT
+    name the model provider's credentials.
 13. An extension that can't start, or stops, MUST NOT take the daemon down (RFC 0001). Its
     tools fail with a plain error, `aurilis status` shows it, and it is started again when
     one of its tools is next called, at most once every few seconds.
@@ -60,11 +61,14 @@ user, inside whatever confinement the service has (RFC 0010). The rules above pr
 conversation and the owner's approval from an extension's *output*. They don't protect the
 machine from an extension's *code*. Installing one is trusting its author with that.
 
+## Shipped with Aurilis
+
+`extensions/mail` reads a mailbox over IMAP and sends over SMTP. It is an extension like any
+other: it has no access the protocol doesn't give it, and its `send` asks before every
+message because the configuration leaves it strict.
+
 ## Not built
 
-- Credentials. An extension gets secrets through `pass_env` today. The engine needs a
-  store for the owner's connected accounts that an extension can use and the model can't
-  read; that is its own RFC.
 - Evidence. An extension tool that reads is `Lookup`; none can be marked `Live`, so the
   fact guard doesn't count one as a look at the world.
 - Jobs and events. An extension can't start a turn; only modules can.

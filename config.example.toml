@@ -62,7 +62,8 @@ show_codes = true         # false: approval codes are never shown on the socket
 #
 #   [extensions.jotter]
 #   command = ["/usr/bin/python3", "/opt/aurilis/jotter.py"]   # an absolute path
-#   pass_env = ["JOTTER_TOKEN"]     # variables to hand it; it gets no others
+#   secrets = ["jotter_token"]      # saved credentials to hand it (aurilis secret set NAME)
+#   pass_env = ["JOTTER_REGION"]    # variables of the daemon's to hand it; it gets no others
 #   timeout = "60s"                 # for one call
 #
 # The extension doesn't get to say how its tools are treated; you do. A tool you don't
@@ -74,6 +75,25 @@ show_codes = true         # false: approval codes are never shown on the socket
 #   private = false                 # and nothing private
 #   approval = "never"              # "always", "when_private" or "never"
 #   owner_only = false              # true: usable only when you ask directly
+
+# Mail, shipped with Aurilis (extensions/mail/mail.py; installed to /usr/local/lib/aurilis).
+# Save the password first, typed unseen:  aurilis secret set mail_password
+#
+#   [extensions.mail]
+#   command = ["/usr/bin/python3", "/usr/local/lib/aurilis/mail.py",
+#              "--imap", "imap.example.com", "--smtp", "smtp.example.com",
+#              "--user", "you@example.com", "--name", "Your Name"]
+#   secrets = ["mail_password"]
+#
+#   [extensions.mail.tools.search]   # looking needs no approval. What it returns is still
+#   acts = false                     # private, so once mail has been read, tools that
+#   approval = "never"               # publish ask first.
+#
+#   [extensions.mail.tools.read]
+#   acts = false
+#   approval = "never"
+#
+# `send` isn't mentioned, so every message waits for your OK.
 
 # The web surface: /chat, /ops and /library, in a browser. Off unless `listen` is set.
 # There is no password: `aurilis web link` prints a one-time link that signs a browser in.

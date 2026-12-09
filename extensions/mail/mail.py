@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""Mail for Aurilis: an extension (RFC 0011) that reads a mailbox over IMAP and sends over
+SMTP. It needs Python 3.9 or later and nothing else.
+
+It works with any provider that offers IMAP and SMTP with a password; for most (Gmail,
+iCloud, Fastmail) that is an "app password" made in the account's security settings.
+
+    aurilis secret set mail_password        # typed unseen; see RFC 0012
+
+    [extensions.mail]
+    command = ["/usr/bin/python3", "/path/to/mail.py",
+               "--imap", "imap.example.com", "--smtp", "smtp.example.com",
+               "--user", "you@example.com"]
+    secrets = ["mail_password"]
+
+    [extensions.mail.tools.search]   # looking needs no approval; what it returns is
+    acts = false                     # still private, and still a stranger's words
+    approval = "never"
+
+    [extensions.mail.tools.read]
+    acts = false
+    approval = "never"
+
+`send` is left out on purpose: a tool the configuration doesn't mention always asks first.
+
+The password is read from the file the daemon hands over, each time it is needed. It is
+never printed, and it is the only thing here that is secret.
+"""
+import argparse
+import datetime
+import email
+import email.policy
+import email.utils
+import html.parser
+import imaplib
+import json
+import os
+import re
+import smtplib
+import ssl
+import sys
+from email.message import EmailMessage
+
+TIMEOUT = 30  # seconds, for each connection
+MAX_FETCH = 1 << 20  # bytes of one message that are downloaded
+MAX_BODY = 20000  # characters of a message's text that are returned
+MAX_RESULTS = 50
+
+TOOLS = [
+    {
+        "name": "search",
+        "description": "Search the owner's mailbox. Returns matching messages, newest first, one per line with an id for `read`. With no fields, lists recent mail.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Words to find anywhere in a message."},
+                "from": {"type": "string", "description": "A sender's name or address, or part of one."},
+                "unread": {"type": "boolean", "description": "Only unread messages."},
+                "days": {"type": "integer", "description": "How many days back to look. Default 30, at most 365."},
+                "folder": {"type": "string", "description": "The folder to search. Default INBOX."},
+                "limit": {"type": "integer", "description": "How many to return. Default 20, at most 50."},
+            },
+        },
+    },
+    {
+        "name": "read",
+        "description": "Read one message by the id `search` gave. Returns its headers, its text and the names of its attachments. Does not mark it as read.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer", "description": "The message's id, from search."},
+                "folder": {"type": "string", "description": "The folder it is in. Default INBOX."},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "send",
+        "description": "Send an email from the owner's address. To answer a message, give its id as reply_to so the reply joins the same thread.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "to": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Recipients' addresses."},
+                "cc": {"type": "array", "items": {"type": "string"}, "description": "Addresses to copy."},
+                "subject": {"type": "string"},
+                "body": {"type": "string", "description": "The message, as plain text."},
+                "reply_to": {"type": "integer", "description": "The id of the message this answers, from search."},
+                "folder": {"type": "string", "description": "The folder reply_to is in. Default INBOX."},
+            },
+            "required": ["to", "subject", "body"],
+        },
+    },
+]
+
+
+class Refused(Exception):
+    """A call that can't be done, with words fit to show."""
+
+
+ADDRESS = re.compile(r"^[^@\s<>,;\"']+@[^@\s<>,;\"']+\.[^@\s<>,;\"']+$")
+
+
+def host_port(value, default):
+    host, _, port = value.partition(":")
+    return host, int(port) if port else default
+
+
+def one_line(value):
+    return " ".join(str(value or "").split())
+
+
+def quoted(value):
+    """A string as an IMAP quoted string. Line ends would start a new command, so they go."""
+    value = one_line(value)
+    try:
+        value.encode("ascii")
+    except UnicodeEncodeError:
+        raise Refused("that search field has to be plain ASCII; put other text in `text`")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+class Stripper(html.parser.HTMLParser):
+    """The text of an HTML message, for one that has no plain part."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "head"):
+            self.skip += 1
+        elif tag in ("br", "p", "div", "tr", "li"):
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "head") and self.skip:
+            self.skip -= 1
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def text_of(msg):
+    part = msg.get_body(preferencelist=("plain", "html"))
+    if part is None:
+        return "(no text in this message)"
+    try:
+        content = part.get_content()
+    except (LookupError, UnicodeError):
+        content = part.get_payload(decode=True).decode("utf-8", "replace")
+    if part.get_content_subtype() == "html":
+        s = Stripper()
+        s.feed(content)
+        content = "".join(s.parts)
+    content = re.sub(r"\n\s*\n\s*", "\n\n", content.replace("\r", "")).strip()
+    if len(content) > MAX_BODY:
+        content = content[:MAX_BODY] + "\n[the rest of this message was left out: it is long]"
+    return content
+
+
+class Mail:
+    def __init__(self, opts):
+        self.imap = host_port(opts.imap, 993)
+        self.smtp = host_port(opts.smtp, 465)
+        self.user = opts.user
+        self.sender = opts.sender or opts.user
+        self.name = opts.name
+        self.secret = opts.secret
+
+    def password(self):
+        path = os.path.join(os.environ.get("AURILIS_SECRETS", ""), self.secret)
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            raise Refused(
+                "the mail password isn't saved. The owner saves it with `aurilis secret set %s`, "
+                "and the extension is given it with `secrets = [\"%s\"]` in the configuration" % (self.secret, self.secret)
+            )
+
+    def mailbox(self, folder):
+        """An IMAP connection with folder open, read-only."""
+        password = self.password()
+        conn = imaplib.IMAP4_SSL(self.imap[0], self.imap[1], ssl_context=ssl.create_default_context(), timeout=TIMEOUT)
+        try:
+            conn.login(self.user, password)
+            status, _ = conn.select(quoted(folder or "INBOX"), readonly=True)
+            if status != "OK":
+                raise Refused("there is no folder %s" % one_line(folder))
+        except BaseException:
+            try:
+                conn.logout()
+            except Exception:
+                pass
+            raise
+        return conn
+
+    def search(self, args):
+        days = min(max(int(args.get("days") or 30), 1), 365)
+        limit = min(max(int(args.get("limit") or 20), 1), MAX_RESULTS)
+        since = datetime.date.today() - datetime.timedelta(days=days)
+        months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        criteria = ["SINCE", "%d-%s-%d" % (since.day, months[since.month - 1], since.year)]
+        if args.get("unread"):
+            criteria.append("UNSEEN")
+        if args.get("from"):
+            criteria += ["FROM", quoted(args["from"])]
+        conn = self.mailbox(args.get("folder"))
+        try:
+            text = one_line(args.get("text"))
+            if text and text.isascii():
+                status, data = conn.uid("SEARCH", *(criteria + ["TEXT", quoted(text)]))
+            elif text:
+                # Other alphabets go as a literal, with the character set named.
+                conn.literal = text.encode("utf-8")
+                status, data = conn.uid("SEARCH", "CHARSET", "UTF-8", *(criteria + ["TEXT"]))
+            else:
+                status, data = conn.uid("SEARCH", *criteria)
+            if status != "OK":
+                raise Refused("the mail server wouldn't run that search")
+            ids = [int(i) for i in (data[0] or b"").split()]
+            total = len(ids)
+            ids = sorted(ids, reverse=True)[:limit]
+            if not ids:
+                return "No messages match."
+            status, data = conn.uid("FETCH", ",".join(str(i) for i in ids), "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+            if status != "OK":
+                raise Refused("the mail server wouldn't list those messages")
+            found = {}
+            for meta, raw in fetched(data):
+                uid = re.search(rb"UID (\d+)", meta)
+                if not uid:
+                    continue
+                msg = email.message_from_bytes(raw, policy=email.policy.default)
+                flags = re.search(rb"FLAGS \(([^)]*)\)", meta)
+                unread = "" if flags and b"\\Seen" in flags.group(1) else " | unread"
+                found[int(uid.group(1))] = "id %s | %s%s | From: %s | Subject: %s" % (
+                    uid.group(1).decode(), day(msg), unread, one_line(header(msg, "From")), one_line(header(msg, "Subject")) or "(none)",
+                )
+            lines = [found[i] for i in ids if i in found]
+            if total > len(lines):
+                lines.append("(%d more match; narrow the search or raise the limit)" % (total - len(lines)))
+            return "\n".join(lines)
+        finally:
+            close(conn)
+
+    def fetch(self, conn, uid):
+        status, data = conn.uid("FETCH", str(int(uid)), "(BODY.PEEK[]<0.%d>)" % MAX_FETCH)
+        parts = fetched(data) if status == "OK" else []
+        if not parts:
+            raise Refused("there is no message with id %d in that folder" % int(uid))
+        return email.message_from_bytes(parts[0][1], policy=email.policy.default)
+
+    def read(self, args):
+        conn = self.mailbox(args.get("folder"))
+        try:
+            msg = self.fetch(conn, args.get("id") or 0)
+        finally:
+            close(conn)
+        lines = ["%s: %s" % (h, one_line(header(msg, h))) for h in ("From", "To", "Cc", "Date", "Subject") if msg.get(h)]
+        names = [one_line(p.get_filename()) for p in msg.iter_attachments() if p.get_filename()]
+        if names:
+            lines.append("Attachments (not read): " + ", ".join(names))
+        return "\n".join(lines) + "\n\n" + text_of(msg)
+
+    def send(self, args):
+        to, cc = addresses(args.get("to"), "to"), addresses(args.get("cc") or [], "cc")
+        if not to:
+            raise Refused("to needs at least one address")
+        subject, body = str(args.get("subject") or ""), str(args.get("body") or "")
+        if "\n" in subject or "\r" in subject:
+            raise Refused("the subject must be one line")
+        if not body.strip():
+            raise Refused("the message is empty")
+        password = self.password()
+        msg = EmailMessage()
+        msg["From"] = email.utils.formataddr((self.name or "", self.sender))
+        msg["To"] = ", ".join(to)
+        if cc:
+            msg["Cc"] = ", ".join(cc)
+        msg["Subject"] = subject
+        msg["Date"] = email.utils.formatdate(localtime=True)
+        msg["Message-ID"] = email.utils.make_msgid(domain=self.sender.rpartition("@")[2])
+        if args.get("reply_to"):
+            conn = self.mailbox(args.get("folder"))
+            try:
+                original = self.fetch(conn, args["reply_to"])
+            finally:
+                close(conn)
+            their_id = one_line(original.get("Message-ID"))
+            if their_id:
+                msg["In-Reply-To"] = their_id
+                msg["References"] = (one_line(original.get("References")) + " " + their_id).strip()
+        msg.set_content(body)
+        host, port = self.smtp
+        context = ssl.create_default_context()
+        if port == 465:
+            server = smtplib.SMTP_SSL(host, port, context=context, timeout=TIMEOUT)
+        else:
+            server = smtplib.SMTP(host, port, timeout=TIMEOUT)
+            server.starttls(context=context)
+        try:
+            server.login(self.user, password)
+            server.send_message(msg, from_addr=self.sender, to_addrs=to + cc)
+        finally:
+            try:
+                server.quit()
+            except Exception:
+                pass
+        return "Sent to %s." % ", ".join(to + cc)
+
+
+def addresses(value, field):
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        raise Refused("%s must be a list of addresses" % field)
+    out = []
+    for a in value:
+        a = str(a).strip()
+        if not ADDRESS.match(a):
+            raise Refused("%s holds something that isn't a plain address: %s" % (field, one_line(a)[:80]))
+        out.append(a)
+    return out
+
+
+def header(msg, name):
+    try:
+        return str(msg.get(name) or "")
+    except Exception:  # a header too broken to decode
+        return "(unreadable)"
+
+
+def day(msg):
+    try:
+        return email.utils.parsedate_to_datetime(str(msg["Date"])).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return "date unknown"
+
+
+def fetched(data):
+    """An IMAP FETCH answer as (what the server said about it, the bytes) pairs. A server may
+    name the message before its bytes or after them, so both sides are kept together."""
+    out = []
+    for i, item in enumerate(data or []):
+        if isinstance(item, tuple) and len(item) == 2:
+            after = data[i + 1] if i + 1 < len(data) and isinstance(data[i + 1], bytes) else b""
+            out.append((item[0] + b" " + after, item[1]))
+    return out
+
+
+def close(conn):
+    try:
+        conn.logout()
+    except Exception:
+        pass
+
+
+def call(mail, name, args):
+    """Returns (text, is_error). Nothing a server or a library says is passed on: it could
+    hold anything. The words here are this program's own."""
+    try:
+        if name == "search":
+            return mail.search(args), False
+        if name == "read":
+            return mail.read(args), False
+        if name == "send":
+            return mail.send(args), False
+        return "no such tool", True
+    except Refused as e:
+        return str(e), True
+    except (imaplib.IMAP4.error, smtplib.SMTPAuthenticationError):
+        return "the mail server refused the sign-in or the request. If the password changed, save the new one with `aurilis secret set %s`" % mail.secret, True
+    except smtplib.SMTPRecipientsRefused:
+        return "the mail server refused the recipients; nothing was sent", True
+    except smtplib.SMTPException:
+        return "the mail server refused the message; it may not have been sent", True
+    except (OSError, ssl.SSLError):
+        return "the mail server couldn't be reached", True
+    except (ValueError, TypeError):
+        return "the input wasn't understood: check the field types", True
+
+
+def serve(mail, lines, out):
+    for line in lines:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(msg, dict) or "id" not in msg or "method" not in msg:
+            continue
+        reply = {"jsonrpc": "2.0", "id": msg["id"]}
+        method, params = msg["method"], msg.get("params") or {}
+        if method == "initialize":
+            reply["result"] = {
+                "protocolVersion": params.get("protocolVersion", "2025-06-18"),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "aurilis-mail", "version": "1"},
+            }
+        elif method == "tools/list":
+            reply["result"] = {"tools": TOOLS}
+        elif method == "tools/call":
+            text, is_error = call(mail, params.get("name"), params.get("arguments") or {})
+            reply["result"] = {"content": [{"type": "text", "text": text}], "isError": is_error}
+        elif method == "ping":
+            reply["result"] = {}
+        else:
+            reply["error"] = {"code": -32601, "message": "not supported"}
+        out.write(json.dumps(reply) + "\n")
+        out.flush()
+
+
+def options(argv):
+    p = argparse.ArgumentParser(description="Mail for Aurilis, over IMAP and SMTP.")
+    p.add_argument("--imap", required=True, help="the IMAP server, HOST or HOST:PORT (TLS; default port 993)")
+    p.add_argument("--smtp", required=True, help="the SMTP server, HOST or HOST:PORT (465 for TLS, 587 for STARTTLS; default 465)")
+    p.add_argument("--user", required=True, help="the name to sign in with, usually the address")
+    p.add_argument("--from", dest="sender", help="the address mail is sent from; default: --user")
+    p.add_argument("--name", help="the name shown beside that address")
+    p.add_argument("--secret", default="mail_password", help="the saved credential that holds the password")
+    return p.parse_args(argv)
+
+
+if __name__ == "__main__":
+    serve(Mail(options(sys.argv[1:])), sys.stdin, sys.stdout)

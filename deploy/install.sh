@@ -130,6 +130,11 @@ if [ ! -e "$etc/env" ]; then
 fi
 
 install -m 0755 "$here/aurilisd" "$here/aurilis" "$bin/"
+# The extensions shipped with Aurilis. None is on until an instance's configuration says so.
+if [ -d "$here/extensions" ]; then
+  install -d -m 0755 "$root/usr/local/lib/aurilis"
+  install -m 0644 "$here"/extensions/*.py "$root/usr/local/lib/aurilis/"
+fi
 
 # Refuse to start a daemon whose configuration is wrong.
 as_instance() { setpriv --reuid "$user" --regid "$user" --clear-groups "$@"; }

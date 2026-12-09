@@ -29,6 +29,9 @@ public struct Request: Encodable {
     public static let status = Request(cmd: "status")
     public static let approvals = Request(cmd: "approvals")
     public static let checks = Request(cmd: "checks")
+    /// The saved credentials, by name. Saving one is the command line's job: a value is
+    /// typed at a terminal that doesn't show it.
+    public static let secrets = Request(cmd: "secrets")
     public static let listen = Request(cmd: "listen")
     public static func approve(_ code: String, pick: String? = nil) -> Request { Request(cmd: "approve", code: code, pick: pick) }
     public static func deny(_ code: String) -> Request { Request(cmd: "deny", code: code) }
@@ -95,6 +98,18 @@ public struct UsageTotal: Decodable, Equatable {
         case model, calls, input, output
         case cacheRead = "cache_read"
         case cacheWrite = "cache_write"
+    }
+}
+
+/// A saved credential: never its value.
+public struct Secret: Decodable, Equatable {
+    public var name: String
+    public var changed: Date
+    public var usedBy: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case name, changed
+        case usedBy = "used_by"
     }
 }
 

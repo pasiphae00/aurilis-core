@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/pasiphae00/aurilis/internal/secret"
 )
 
 // Duration is a time.Duration written as text: "30s", "24h".
@@ -107,6 +109,8 @@ type Extension struct {
 	// PassEnv names variables of the daemon's environment to hand to the program. It gets
 	// no others, and never the model provider's credentials.
 	PassEnv []string `toml:"pass_env"`
+	// Secrets names the saved credentials (RFC 0012) the program is given. It gets no others.
+	Secrets []string `toml:"secrets"`
 	Timeout Duration `toml:"timeout"` // for one call; 60s if not set
 	// Tools is the owner's word on a tool, by the extension's own name for it. A tool not
 	// listed is treated as strictly as a tool can be.
@@ -324,6 +328,11 @@ func (e Extension) validate(name string) error {
 		// The key that pays for the model is the daemon's alone.
 		if strings.HasPrefix(strings.ToUpper(v), "ANTHROPIC_") {
 			return fmt.Errorf("%s pass_env can't hand over %s: the model provider's credentials stay with the daemon", at, v)
+		}
+	}
+	for _, v := range e.Secrets {
+		if !secret.ValidName(v) {
+			return fmt.Errorf("%s secrets holds names of saved credentials, and %q isn't one", at, v)
 		}
 	}
 	for tool, t := range e.Tools {

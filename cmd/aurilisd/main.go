@@ -3,6 +3,7 @@
 //
 //	aurilisd          run until interrupted
 //	aurilisd check    read the configuration, report what's wrong, and exit
+//	aurilisd offline  run on a stand-in model that calls nothing: for development
 //	aurilisd version
 //
 // Configuration is config.toml under $AURILIS_HOME (default ~/.aurilis), or the file
@@ -20,7 +21,9 @@ import (
 	"github.com/pasiphae00/aurilis/internal/buildinfo"
 	"github.com/pasiphae00/aurilis/internal/config"
 	"github.com/pasiphae00/aurilis/internal/daemon"
+	"github.com/pasiphae00/aurilis/internal/llm"
 	"github.com/pasiphae00/aurilis/internal/llm/anthropic"
+	"github.com/pasiphae00/aurilis/internal/llm/offline"
 )
 
 func main() {
@@ -36,9 +39,9 @@ func run(args []string) int {
 	case "version":
 		fmt.Println(buildinfo.Version)
 		return 0
-	case "run", "check":
+	case "run", "check", "offline":
 	default:
-		fmt.Fprintf(os.Stderr, "aurilisd: unknown command %q (run, check, version)\n", cmd)
+		fmt.Fprintf(os.Stderr, "aurilisd: unknown command %q (run, check, offline, version)\n", cmd)
 		return 2
 	}
 	cfg, err := config.Load(os.Getenv)
@@ -56,7 +59,16 @@ func run(args []string) int {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d, err := daemon.New(ctx, cfg, anthropic.New(), log)
+	var client llm.Client = anthropic.New()
+	if cmd == "offline" {
+		// Nothing that needs a real model is left on: the guards are model calls, and the
+		// web tools are the provider's.
+		cfg.Guard.Policy.Enabled, cfg.Guard.Facts.Enabled = false, false
+		cfg.Web.Search, cfg.Web.Fetch = false, false
+		client = &offline.Client{}
+		log.Warn("aurilisd: offline: a stand-in is answering, no model is called, and the guards are off")
+	}
+	d, err := daemon.New(ctx, cfg, client, log)
 	if err != nil {
 		log.Error("aurilisd: can't start", "error", err)
 		return 1

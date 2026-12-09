@@ -6,8 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/pasiphae00/aurilis/internal/config"
+	"github.com/pasiphae00/aurilis/internal/control"
 	"github.com/pasiphae00/aurilis/internal/extension"
 	"github.com/pasiphae00/aurilis/internal/tool"
 )
@@ -33,6 +36,9 @@ func (d *Daemon) startExtensions(ctx context.Context, builtin []tool.Tool) ([]to
 		dir := filepath.Join(d.cfg.Home, "extensions", name)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("daemon: %w", err)
+		}
+		if err := d.secrets.Share(filepath.Join(dir, "secrets"), e.Secrets); err != nil {
+			return nil, err
 		}
 		h, tools, err := extension.Start(ctx, extension.Config{
 			Name: name, Command: e.Command, Dir: dir, Timeout: e.Timeout.D(),
@@ -62,7 +68,7 @@ func (d *Daemon) stopExtensions() {
 // extensionEnv is the whole environment an extension runs in: where to find programs, a
 // home of its own, and the variables the owner named. Nothing else of the daemon's.
 func extensionEnv(name, dir string, pass []string) []string {
-	env := []string{"HOME=" + dir, "AURILIS_EXTENSION=" + name}
+	env := []string{"HOME=" + dir, "AURILIS_EXTENSION=" + name, "AURILIS_SECRETS=" + filepath.Join(dir, "secrets")}
 	for _, k := range append([]string{"PATH", "LANG", "TZ"}, pass...) {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
@@ -84,4 +90,66 @@ func extensionTrust(tools map[string]config.ExtensionTool) map[string]extension.
 		out[name] = tr
 	}
 	return out
+}
+
+// Secrets implements control.Backend: the saved credentials, never their values.
+func (d *Daemon) Secrets(context.Context) ([]control.Secret, error) {
+	out := []control.Secret{}
+	for _, info := range d.secrets.List() {
+		out = append(out, control.Secret{Name: info.Name, Changed: info.Changed, UsedBy: d.grantedTo(info.Name)})
+	}
+	return out, nil
+}
+
+// grantedTo is the extensions the configuration gives a credential to.
+func (d *Daemon) grantedTo(name string) []string {
+	out := []string{}
+	for ext, e := range d.cfg.Extensions {
+		for _, s := range e.Secrets {
+			if s == name {
+				out = append(out, ext)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SetSecret implements control.Backend. The value comes from the owner over the control
+// socket and goes to a file; it is not logged, recorded or shown to the model.
+func (d *Daemon) SetSecret(ctx context.Context, name, value string) (string, error) {
+	if err := d.secrets.Set(name, value); err != nil {
+		return "", err
+	}
+	_ = d.db.Audit(ctx, time.Now(), "secret.set", map[string]any{"name": name})
+	used := d.grantedTo(name)
+	if err := d.shareSecrets(); err != nil {
+		return "", err
+	}
+	if len(used) == 0 {
+		return fmt.Sprintf("Saved %s. No extension is given it yet: add it to `secrets` under an [extensions.NAME] in the configuration.", name), nil
+	}
+	return fmt.Sprintf("Saved %s. Given to: %s.", name, strings.Join(used, ", ")), nil
+}
+
+// DeleteSecret implements control.Backend.
+func (d *Daemon) DeleteSecret(ctx context.Context, name string) (string, error) {
+	if err := d.secrets.Delete(name); err != nil {
+		return "", err
+	}
+	_ = d.db.Audit(ctx, time.Now(), "secret.delete", map[string]any{"name": name})
+	if err := d.shareSecrets(); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Deleted %s.", name), nil
+}
+
+// shareSecrets brings what each extension holds in line with what is saved and granted.
+func (d *Daemon) shareSecrets() error {
+	for name, e := range d.cfg.Extensions {
+		if err := d.secrets.Share(filepath.Join(d.cfg.Home, "extensions", name, "secrets"), e.Secrets); err != nil {
+			return err
+		}
+	}
+	return nil
 }

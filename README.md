@@ -54,6 +54,9 @@ The Mac app: `make dash`, then `apps/dash/scripts/install.sh`.
 - Output checked: replies are reviewed for unverified claims about the changing world.
 - Approvals: outside actions are stored, shown with a code, and run only on your OK.
 - Notes (long-term memory), reminders, and the provider's web search and fetch.
+- Credentials you save from the command line, which extensions can use and the model
+  never sees.
+- Mail, as an extension: search, read, and send with your approval.
 - Extensions: any program that speaks the Model Context Protocol adds tools. A tool you
   haven't spoken for always asks first, and its output is always treated as a stranger's.
 
@@ -70,6 +73,25 @@ file. Point the configuration at it and restart:
     approval = "never"
 
 `bin/aurilis status` shows each extension and anything of its that was left out.
+
+## Give it your mail
+
+Mail is an extension that ships with Aurilis ([`extensions/mail`](extensions/mail/mail.py)):
+search, read and send, over IMAP and SMTP, with any provider that offers an app password.
+
+    bin/aurilis secret set mail_password     # you type it; it isn't shown
+
+Then switch it on in the configuration (`config.example.toml` has the block). The password
+is kept in a file only the daemon can read, handed to the mail extension and nothing else,
+and taken out of anything the model is about to read
+([RFC 0012](rfcs/0012-credentials.md)). Sending always waits for your OK.
+
+## Develop
+
+    make dev                       # a daemon in .dev/, on a stand-in model: no key, no cost
+    dev/aurilis chat               # in another terminal
+
+[docs/development.md](docs/development.md) has the rest, including a test server.
 
 What it doesn't do yet is in [docs/backlog.md](docs/backlog.md).
 

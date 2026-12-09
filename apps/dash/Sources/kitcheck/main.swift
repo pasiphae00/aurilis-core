@@ -16,6 +16,7 @@ func check(_ ok: Bool, _ what: String) {
 let status = #"{"name":"Aurilis","version":"0.1.0","started":"2026-12-07T04:13:01.178819-05:00","mode":"standard (claude-opus-5-5)","approvals":1,"waiting":0,"guards":["policy","facts"],"tools":8,"jobs":[{"name":"approvals","every":"30s","last_run":"2026-12-07T04:13:01.2-05:00","runs":1,"failures":0},{"name":"reminders","every":"20s","last_error":"disk full","runs":3,"failures":1}],"extensions":[{"name":"broken","running":false,"tools":0,"error":"extension broken: couldn't start: fork/exec /nonexistent/extension: no such file or directory"},{"name":"demo","running":true,"tools":8,"notes":["tool \"shapeless\" left out: tool demo_shapeless: the input schema must be a JSON Schema of type object"]}],"today":null}"#
 let bare = #"{"name":"Aurilis","version":"0.1.0","started":"2026-12-07T04:13:01.178819-05:00","mode":"standard","approvals":0,"waiting":0,"guards":[],"tools":8,"jobs":[],"today":null}"#
 let approvals = #"[{"code":"K7RA","batch":3,"item":1,"tool":"mail_send","summary":"To: bob@example.com\n\nhi\nAction 0123456789ab","expires":"2026-12-07 04:43 EST"},{"batch":3,"item":2,"tool":"t","summary":"s","expires":"e"}]"#
+let secrets = #"[{"name":"mail_password","changed":"2026-12-09T16:40:02.123456-05:00","used_by":["mail"]},{"name":"spare","changed":"2026-12-09T16:40:02-05:00","used_by":[]}]"#
 let message = #"{"id":7,"at":"2026-12-07T09:00:00Z","kind":"reminder","text":"⏰ stand up"}"#
 
 do {
@@ -27,6 +28,9 @@ do {
     check(s.jobs.count == 2 && s.jobs[1].lastError == "disk full" && s.jobs[0].lastRun != nil && s.jobs[1].lastRun == nil, "job states")
     // 04:13:01.178819 at -05:00 is 09:13:01.178819 UTC.
     check(abs(s.started.timeIntervalSince1970 - 1_796_634_781.178819) < 0.001, "a Go timestamp with microseconds: \(s.started.timeIntervalSince1970)")
+
+    let sec = try d.decode([Secret].self, from: Data(secrets.utf8))
+    check(sec.count == 2 && sec[0].name == "mail_password" && sec[0].usedBy == ["mail"] && sec[1].usedBy.isEmpty, "saved credentials")
 
     let a = try d.decode([Approval].self, from: Data(approvals.utf8))
     check(a.count == 2 && a[0].code == "K7RA" && a[1].code == nil && a[0].id == "3.1", "approvals, with and without a code")

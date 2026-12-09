@@ -31,7 +31,9 @@ for other people. Neither case is special.
 8. An upgrade replaces the binaries and restarts the instance. The database migrates
    itself forward on start (RFC 0006).
 
-9. Extensions (RFC 0011) run inside the instance's service, as its user and under the same
+9. The installer puts the extensions shipped with Aurilis in `/usr/local/lib/aurilis/`.
+   None is switched on: an instance's configuration does that.
+10. Extensions (RFC 0011) run inside the instance's service, as its user and under the same
    confinement. One that needs more (a runtime that generates code at run time, a path
    outside the state directory) needs the unit loosened for that instance by the operator.
 

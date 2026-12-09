@@ -27,6 +27,7 @@ import (
 	"github.com/pasiphae00/aurilis/internal/module/reminders"
 	"github.com/pasiphae00/aurilis/internal/route"
 	"github.com/pasiphae00/aurilis/internal/sched"
+	"github.com/pasiphae00/aurilis/internal/secret"
 	"github.com/pasiphae00/aurilis/internal/session"
 	"github.com/pasiphae00/aurilis/internal/store"
 	"github.com/pasiphae00/aurilis/internal/tool"
@@ -49,6 +50,7 @@ type Daemon struct {
 	started time.Time
 	web     *web.Server // nil when the web surface is off
 	exts    []*extension.Host
+	secrets *secret.Store
 }
 
 // New builds the daemon: it opens the database and assembles every part, but starts
@@ -75,7 +77,12 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 		db.Close()
 		return nil, fmt.Errorf("daemon: %w", err)
 	}
-	d := &Daemon{cfg: cfg, log: log, db: db, loc: loc, started: time.Now(), usage: usage.New(db)}
+	secrets, err := secret.Open(filepath.Join(cfg.Home, "secrets"))
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	d := &Daemon{cfg: cfg, log: log, db: db, loc: loc, started: time.Now(), usage: usage.New(db), secrets: secrets}
 	ok := false
 	defer func() {
 		if !ok {
@@ -140,7 +147,7 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 	deps := agent.Deps{
 		LLM: client, Router: d.router, Tools: d.tools, Approvals: approval.NewStore(db),
 		Sessions: session.New(db, session.Options{Idle: cfg.Session.Idle.D(), MaxMessages: cfg.Session.MaxMessages}),
-		Usage:    d.usage, DB: db, Log: log, Now: time.Now, Opening: opening,
+		Usage:    d.usage, DB: db, Log: log, Now: time.Now, Opening: opening, Scrub: secrets.Scrub,
 	}
 	check := func(name string, c config.Check) guard.Check {
 		return guard.Check{Name: name, Client: client, Model: c.Model, Effort: c.Effort, Timeout: c.Timeout.D(), DB: db, Usage: d.usage, Log: log, Now: time.Now}
@@ -278,6 +285,8 @@ func (d *Daemon) say(ctx context.Context, text string, codes bool) (string, erro
 	if strings.TrimSpace(text) == "" {
 		return "", errors.New("nothing to say")
 	}
+	// A credential pasted into the conversation goes no further than this line.
+	text = d.secrets.Scrub(text)
 	d.record(ctx, "owner", text)
 	// A bare "yes" answers an approval only on a channel that was shown its code.
 	res, err := d.agent.Receive(ctx, text, codes)
@@ -402,7 +411,13 @@ func (d *Daemon) Status(ctx context.Context) (control.Status, error) {
 		Mode: route.Describe(s, p, d.format), Tools: len(d.tools.All()), Jobs: d.sched.States(), Guards: []string{},
 	}
 	for _, e := range d.exts {
-		st.Extensions = append(st.Extensions, e.State())
+		s := e.State()
+		for _, name := range d.cfg.Extensions[s.Name].Secrets {
+			if !d.secrets.Has(name) {
+				s.Notes = append(s.Notes, fmt.Sprintf("it is given the credential %s, which isn't saved yet: aurilis secret set %s", name, name))
+			}
+		}
+		st.Extensions = append(st.Extensions, s)
 	}
 	if d.cfg.Guard.Policy.Enabled {
 		st.Guards = append(st.Guards, "policy")

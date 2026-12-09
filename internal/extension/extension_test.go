@@ -219,3 +219,44 @@ func TestExample(t *testing.T) {
 		t.Errorf("a bad line: %v", err)
 	}
 }
+
+// The mail extension is tested where it lives, in Python, against stand-ins for the mail
+// servers; this runs those tests with the rest. Then it is started as the daemon would
+// start it, to see that it speaks the protocol and that sending is left strict.
+func TestMailExtension(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 here")
+	}
+	dir, err := filepath.Abs("../../extensions/mail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(python, "-m", "unittest", "-q")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the mail extension's own tests failed:\n%s", out)
+	}
+	home := t.TempDir()
+	_, tools := start(t, Config{
+		Name:    "mail",
+		Command: []string{python, filepath.Join(dir, "mail.py"), "--imap", "imap.invalid", "--smtp", "smtp.invalid", "--user", "you@example.com"},
+		Env:     []string{"HOME=" + home, "AURILIS_SECRETS=" + filepath.Join(home, "secrets")},
+		Dir:     home, Timeout: 10 * time.Second,
+		Tools: map[string]Trust{"search": {Private: true}, "read": {Private: true}},
+	})
+	if len(tools) != 3 {
+		t.Fatalf("tools = %v", tools)
+	}
+	if s := tools["mail_search"]; s.Acts || !s.Private || s.Approval != tool.Never || !s.Untrusted {
+		t.Errorf("search = %+v", s)
+	}
+	if s := tools["mail_send"]; !s.Acts || s.Approval != tool.Always {
+		t.Errorf("send = %+v", s)
+	}
+	// With no password saved it says what to do, and reaches for no server.
+	in, _ := json.Marshal(map[string]any{"to": []string{"bob@example.org"}, "subject": "s", "body": "b"})
+	if _, err := tools["mail_send"].Run(context.Background(), in, tool.Call{}); err == nil || !strings.Contains(err.Error(), "aurilis secret set mail_password") {
+		t.Errorf("send with no password: %v", err)
+	}
+}

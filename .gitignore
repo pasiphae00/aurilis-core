@@ -6,3 +6,5 @@
 config.toml
 secrets/
 .DS_Store
+/.dev/
+__pycache__/

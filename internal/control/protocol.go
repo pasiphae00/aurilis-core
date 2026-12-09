@@ -36,6 +36,10 @@ const (
 	CmdChecks    = "checks"    // recent guard results
 	CmdListen    = "listen"    // start receiving what the daemon says unprompted
 	CmdWebLink   = "weblink"   // Text: a name; a one-time link that signs a browser in
+	// Credentials (RFC 0012). A value travels this way only, and never comes back.
+	CmdSecrets      = "secrets"       // the saved credentials, by name
+	CmdSecretSet    = "secret_set"    // Name, Value
+	CmdSecretDelete = "secret_delete" // Name
 )
 
 // Request is one line from a client.
@@ -46,6 +50,8 @@ type Request struct {
 	Pick  string  `json:"pick,omitempty"`
 	Mode  string  `json:"mode,omitempty"`
 	Hours float64 `json:"hours,omitempty"`
+	Name  string  `json:"name,omitempty"`
+	Value string  `json:"value,omitempty"`
 }
 
 // Reply types.
@@ -85,6 +91,14 @@ type Approval struct {
 	Tool    string `json:"tool"`
 	Summary string `json:"summary"`
 	Expires string `json:"expires"`
+}
+
+// Secret is a saved credential: its name, when it last changed and which extensions are
+// given it. Never its value.
+type Secret struct {
+	Name    string    `json:"name"`
+	Changed time.Time `json:"changed"`
+	UsedBy  []string  `json:"used_by"`
 }
 
 // Status is the daemon at a glance.

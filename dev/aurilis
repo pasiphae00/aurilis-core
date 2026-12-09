@@ -1,0 +1,4 @@
+#!/bin/sh
+# The aurilis command, pointed at the development daemon that dev/run.sh starts.
+root=$(cd "$(dirname "$0")/.." && pwd)
+AURILIS_HOME="$root/.dev" exec "$root/bin/aurilis" "$@"
