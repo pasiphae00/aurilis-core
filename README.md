@@ -102,3 +102,10 @@ Design is in [rfcs/](rfcs/0000-process.md); start with
 [PRINCIPLES.md](PRINCIPLES.md).
 
     make check      # gofmt, vet, tests under the race detector
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). Aurilis acts for you with
+the access you give it and comes with no warranty; read the [disclaimer](DISCLAIMER.md)
+before you connect anything that matters. To report a security problem, see
+[SECURITY.md](SECURITY.md).
