@@ -98,6 +98,15 @@ public struct UsageTotal: Decodable, Equatable {
     }
 }
 
+/// One program that adds tools to the assistant, and how it is doing.
+public struct ExtensionState: Decodable, Equatable {
+    public var name: String
+    public var running: Bool
+    public var tools: Int
+    public var error: String?
+    public var notes: [String]?
+}
+
 /// The daemon at a glance.
 public struct Status: Decodable, Equatable {
     public var name: String
@@ -109,6 +118,8 @@ public struct Status: Decodable, Equatable {
     public var guards: [String]
     public var tools: Int
     public var jobs: [JobState]
+    /// Absent when no extension is configured.
+    public var extensions: [ExtensionState]?
     public var today: [UsageTotal]?
 }
 

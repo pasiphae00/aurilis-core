@@ -243,6 +243,16 @@ func status(c *control.Client, cmd command, _ io.Reader, out io.Writer) error {
 			}
 			fmt.Fprintf(&b, "job %s: %s, every %s, %d runs\n", j.Name, state, j.Every, j.Runs)
 		}
+		for _, e := range s.Extensions {
+			state := "running"
+			if !e.Running {
+				state = "not running: " + e.Error
+			}
+			fmt.Fprintf(&b, "extension %s: %s, %d tools\n", e.Name, state, e.Tools)
+			for _, n := range e.Notes {
+				fmt.Fprintf(&b, "  %s\n", n)
+			}
+		}
 		if len(s.Today) == 0 {
 			b.WriteString("today: no model calls\n")
 		}

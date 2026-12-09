@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/pasiphae00/aurilis/internal/approval"
+	"github.com/pasiphae00/aurilis/internal/textsafe"
 	"github.com/pasiphae00/aurilis/internal/tool"
 )
 
@@ -26,6 +27,7 @@ type itemOutcome struct {
 	outcome string // completed, failed, denied, skipped
 	detail  string
 	ran     bool
+	wrap    bool   // the detail is an untrusted tool's words
 	message string // for the owner, when the batch is this one item
 }
 
@@ -36,7 +38,10 @@ func outcomeLines(results []itemOutcome) string {
 	var lines []string
 	for _, r := range results {
 		l := fmt.Sprintf("%d. %s: %s", r.a.Item, brief(r.a, 100), r.outcome)
-		if r.detail != "" {
+		switch {
+		case r.detail != "" && r.wrap:
+			l += ":\n" + textsafe.Wrap("tool:"+r.a.Tool, r.detail)
+		case r.detail != "":
 			l += ": " + r.detail
 		}
 		lines = append(lines, l)
@@ -161,7 +166,9 @@ func (a *Agent) runItem(ctx context.Context, it approval.Action, code string) (i
 	}
 	out, err := t.Run(ctx, it.Input, tool.Call{Turn: tool.FollowUp, Now: now})
 	if err != nil {
-		return fail(err.Error(), true, fmt.Sprintf("That failed (%s): %s", code, err))
+		o, claimed, ferr := fail(err.Error(), true, fmt.Sprintf("That failed (%s): %s", code, err))
+		o.wrap = t.Untrusted
+		return o, claimed, ferr
 	}
 	detail, _ := json.Marshal(out)
 	if len(detail) > 500 {
@@ -171,7 +178,7 @@ func (a *Agent) runItem(ctx context.Context, it approval.Action, code string) (i
 	if err := a.Approvals.Finish(ctx, a.Now(), it.ID, approval.Done, string(detail)); err != nil {
 		a.Log.Error("approval: couldn't record a completion", "id", it.ID, "error", err)
 	}
-	return itemOutcome{a: it, outcome: "completed", detail: string(detail), ran: true, message: fmt.Sprintf("Done (%s).", code)}, true, nil
+	return itemOutcome{a: it, outcome: "completed", detail: string(detail), ran: true, wrap: t.Untrusted, message: fmt.Sprintf("Done (%s).", code)}, true, nil
 }
 
 func (a *Agent) decline(ctx context.Context, code string) (string, error) {

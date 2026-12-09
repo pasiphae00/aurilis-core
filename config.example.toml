@@ -56,6 +56,25 @@ max_uses = 12             # per model call
 # allow_uids = [501]                 # other local users who may act as the owner
 show_codes = true         # false: approval codes are never shown on the socket
 
+# Extensions: programs that give the assistant more tools (RFC 0011). Any program that
+# speaks the Model Context Protocol on its standard input and output will do; see
+# examples/extension/jotter.py. `aurilis status` shows how each is doing.
+#
+#   [extensions.jotter]
+#   command = ["/usr/bin/python3", "/opt/aurilis/jotter.py"]   # an absolute path
+#   pass_env = ["JOTTER_TOKEN"]     # variables to hand it; it gets no others
+#   timeout = "60s"                 # for one call
+#
+# The extension doesn't get to say how its tools are treated; you do. A tool you don't
+# mention is assumed to act on the world and to return private data, and always asks
+# first. Relax one by its name:
+#
+#   [extensions.jotter.tools.read]
+#   acts = false                    # it only reads
+#   private = false                 # and nothing private
+#   approval = "never"              # "always", "when_private" or "never"
+#   owner_only = false              # true: usable only when you ask directly
+
 # The web surface: /chat, /ops and /library, in a browser. Off unless `listen` is set.
 # There is no password: `aurilis web link` prints a one-time link that signs a browser in.
 #

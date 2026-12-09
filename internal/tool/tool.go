@@ -169,6 +169,82 @@ func New[In any](s Spec[In]) (Tool, error) {
 	return t, nil
 }
 
+// Raw describes a tool whose input schema is given, not reflected from a Go type: one that
+// lives outside this program (RFC 0011).
+type Raw struct {
+	Name        string
+	Description string
+	Schema      json.RawMessage // a JSON Schema whose type is "object"
+	Private     bool
+	OwnerOnly   bool
+	Acts        bool
+	Untrusted   bool
+	Approval    Approval
+	Evidence    Evidence
+	Run         func(ctx context.Context, input json.RawMessage, c Call) (any, error)
+}
+
+// NewRaw builds a Tool from a Raw, under the same rules as New. The input can't be decoded
+// into a type here, so it is only checked to be a JSON object; the summary the owner reads
+// is the input itself, one field to a line, which is all that can be said without trusting
+// whoever wrote the tool.
+func NewRaw(r Raw) (Tool, error) {
+	if !nameRe.MatchString(r.Name) {
+		return Tool{}, fmt.Errorf("tool: bad name %q", r.Name)
+	}
+	if r.Run == nil || r.Description == "" {
+		return Tool{}, fmt.Errorf("tool %s: needs a description and a Run", r.Name)
+	}
+	if r.Acts && r.Approval == Never {
+		return Tool{}, fmt.Errorf("tool %s: a tool that acts needs an approval rule", r.Name)
+	}
+	var schema struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(r.Schema, &schema); err != nil || schema.Type != "object" {
+		return Tool{}, fmt.Errorf("tool %s: the input schema must be a JSON Schema of type object", r.Name)
+	}
+	object := func(input json.RawMessage) (map[string]json.RawMessage, error) {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(input, &m); err != nil || m == nil {
+			return nil, fmt.Errorf("invalid input: it must be a JSON object")
+		}
+		return m, nil
+	}
+	return Tool{
+		Name: r.Name, Description: r.Description, Schema: r.Schema,
+		Private: r.Private, OwnerOnly: r.OwnerOnly, Acts: r.Acts, Untrusted: r.Untrusted, Approval: r.Approval, Evidence: r.Evidence,
+		Summarize: func(input json.RawMessage) (string, error) {
+			m, err := object(input)
+			if err != nil || r.Approval == Never {
+				return "", err
+			}
+			keys := make([]string, 0, len(m))
+			for k := range m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			var b bytes.Buffer
+			b.WriteString(r.Name)
+			for _, k := range keys {
+				v := string(m[k])
+				var s string
+				if json.Unmarshal(m[k], &s) == nil {
+					v = s
+				}
+				fmt.Fprintf(&b, "\n%s: %s", k, v)
+			}
+			return b.String(), nil
+		},
+		Run: func(ctx context.Context, input json.RawMessage, c Call) (any, error) {
+			if _, err := object(input); err != nil {
+				return nil, err
+			}
+			return r.Run(ctx, input, c)
+		},
+	}, nil
+}
+
 // Must is New for tools defined at start-up, where a bad definition is a programming error.
 func Must[In any](s Spec[In]) Tool {
 	t, err := New(s)

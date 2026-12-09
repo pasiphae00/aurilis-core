@@ -39,5 +39,7 @@ optionally a paragraph of opening context for a fresh conversation.
 10. A job that fails or panics is logged, shown in `aurilis status`, and runs again on its
     next tick.
 
-Shipped: `notes` (long-term memory), `reminders`, `modes`. The prototype's other features
-are listed in `docs/backlog.md`.
+Shipped: `notes` (long-term memory), `reminders`, `modes`.
+
+A module is compiled in, so it is trusted to declare its own flags. A tool from anywhere
+else is an extension, and isn't (RFC 0011).

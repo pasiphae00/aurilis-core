@@ -635,6 +635,12 @@ func (a *Agent) runTool(ctx context.Context, r run, call llm.Block, private bool
 	started := time.Now()
 	out, err := t.Run(ctx, input, tool.Call{Turn: r.kind, Now: now})
 	if err != nil {
+		// A tool that carries a stranger's words can carry them in its errors too: they are
+		// wrapped for the model and kept out of the log.
+		if t.Untrusted {
+			a.Log.Warn("tool: failed", "tool", t.Name)
+			return fail(textsafe.Wrap("tool:"+t.Name, err.Error()))
+		}
 		a.Log.Warn("tool: failed", "tool", t.Name, "error", err)
 		return fail(err.Error())
 	}

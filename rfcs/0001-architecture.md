@@ -4,10 +4,22 @@ Status: accepted
 
 ## What Aurilis is
 
-Aurilis is a set of programs for software engineers. The first is a personal assistant: a
-daemon on the owner's own machine that holds one long conversation with one person, acts
-through tools, and asks before it does anything that reaches the outside world. Later
-programs share its kernel; none of them is assumed here.
+Aurilis is an engine for a personal agent: a daemon that works for one person. It holds one
+long conversation with its owner, is given access to the owner's accounts and information,
+acts for them through tools, and asks before it does anything that reaches the outside
+world.
+
+It is an engine, not an application. What the agent can do, and where the owner talks to
+it, are meant to be built by other people:
+
+- **Tools** come from modules compiled into the daemon (RFC 0005) and from extensions, which
+  are separate programs in any language (RFC 0011).
+- **Surfaces** are clients. The command line and the Mac app use the control socket
+  (RFC 0007); the web surface (RFC 0008) is served by the daemon today.
+
+What the engine keeps for itself is what makes acting for someone safe: the turn pipeline,
+the treatment of untrusted text and private data, approvals, and the guards. Nothing built
+on top can switch those off.
 
 The assistant's name is configuration. "Aurilis" is the product.
 
@@ -30,7 +42,7 @@ The assistant's name is configuration. "Aurilis" is the product.
 per responsibility, and dependencies point one way:
 
     textsafe, store, llm            leaves: no Aurilis imports beyond each other
-    approval, tool, usage, route, session, guard, channel, sched
+    approval, tool, usage, route, session, guard, channel, sched, extension
     agent                           the turn pipeline
     module/*                        features: tools, tables, jobs
     control                         the socket protocol, server and client
@@ -41,6 +53,8 @@ per responsibility, and dependencies point one way:
 4. Only `internal/llm/anthropic` MAY import a model provider's SDK. Everything else sees
    `llm.Client`.
 5. Only `internal/daemon` MAY import modules by name.
+6. A tool that isn't a module is an extension. The daemon MUST NOT trust an extension to
+   describe itself (RFC 0011).
 
 ## The turn pipeline
 
@@ -62,11 +76,11 @@ In order:
 
 Requirements:
 
-6. One turn runs at a time. A second input waits.
-7. Every rule that matters for safety MUST be enforced in code. The system prompt explains
+7. One turn runs at a time. A second input waits.
+8. Every rule that matters for safety MUST be enforced in code. The system prompt explains
    the rules so the model can work with them; it enforces none of them.
-8. The stored conversation is append-only (RFC 0006). Nothing a turn did is rewritten later.
-9. The system prompt MUST NOT contain anything that changes between turns (time, state): it
+9. The stored conversation is append-only (RFC 0006). Nothing a turn did is rewritten later.
+10. The system prompt MUST NOT contain anything that changes between turns (time, state): it
    is the cached prefix. The time rides on each owner message.
-10. A failure in a guard, a job or a tool MUST NOT take the daemon down, and MUST be visible
+11. A failure in a guard, a job or a tool MUST NOT take the daemon down, and MUST be visible
     to the owner (`aurilis status`, `aurilis checks`, or the reply itself).

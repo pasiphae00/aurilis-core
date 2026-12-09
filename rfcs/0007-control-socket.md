@@ -24,7 +24,7 @@ Requests carry `cmd`:
 | cmd | Fields | Answer (`data`) |
 |---|---|---|
 | `say` | `text` | `{text}`: the reply, with any notices |
-| `status` | | mode, guards, approvals waiting, jobs, today's usage |
+| `status` | | mode, guards, approvals waiting, jobs, extensions, today's usage |
 | `approvals` | | list of open actions |
 | `approve` | `code`, `pick` | `{text}` |
 | `deny` | `code` | `{text}` |

@@ -16,7 +16,8 @@ tools and a fixed output schema; it never shares the conversation's context.
 3. Invisible and direction-changing characters are stripped from all inbound text, and the
    fact that some were removed is told to the model.
 4. A tool declares `Untrusted` when its output can carry a stranger's words; the agent does
-   the wrapping, not the tool.
+   the wrapping, not the tool. Its errors, and the outcome of a call the owner approved,
+   are wrapped the same way, and its errors are kept out of the log.
 
 ## Private data
 

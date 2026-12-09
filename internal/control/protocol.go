@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pasiphae00/aurilis/internal/channel"
+	"github.com/pasiphae00/aurilis/internal/extension"
 	"github.com/pasiphae00/aurilis/internal/guard"
 	"github.com/pasiphae00/aurilis/internal/sched"
 	"github.com/pasiphae00/aurilis/internal/usage"
@@ -97,7 +98,9 @@ type Status struct {
 	Guards    []string      `json:"guards"`    // the checks that are on
 	Tools     int           `json:"tools"`
 	Jobs      []sched.State `json:"jobs"`
-	Today     []usage.Total `json:"today"` // tokens since local midnight, per model
+	// Extensions are the programs that add tools (RFC 0011), and how each is doing.
+	Extensions []extension.State `json:"extensions,omitempty"`
+	Today      []usage.Total     `json:"today"` // tokens since local midnight, per model
 }
 
 // Checks is the answer to checks.

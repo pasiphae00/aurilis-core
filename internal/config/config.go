@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -43,6 +44,8 @@ type Config struct {
 	Web       Web             `toml:"web"`
 	Control   Control         `toml:"control"`
 	HTTP      HTTP            `toml:"http"`
+	// Extensions are programs that give the assistant more tools (RFC 0011), by name.
+	Extensions map[string]Extension `toml:"extensions"`
 
 	// Home is the directory the daemon keeps its state in. Not in the file: it comes from
 	// AURILIS_HOME.
@@ -96,6 +99,34 @@ type Web struct {
 	Fetch   bool `toml:"fetch"`
 	MaxUses int  `toml:"max_uses"` // per model call
 }
+
+// Extension is one program that offers tools over the Model Context Protocol (RFC 0011).
+type Extension struct {
+	// Command is the program and its arguments. The program is an absolute path.
+	Command []string `toml:"command"`
+	// PassEnv names variables of the daemon's environment to hand to the program. It gets
+	// no others, and never the model provider's credentials.
+	PassEnv []string `toml:"pass_env"`
+	Timeout Duration `toml:"timeout"` // for one call; 60s if not set
+	// Tools is the owner's word on a tool, by the extension's own name for it. A tool not
+	// listed is treated as strictly as a tool can be.
+	Tools map[string]ExtensionTool `toml:"tools"`
+}
+
+// ExtensionTool relaxes how one tool of an extension is treated. Each setting left out
+// keeps its strict default.
+type ExtensionTool struct {
+	Acts      *bool  `toml:"acts"`       // reaches the outside world; default true
+	Private   *bool  `toml:"private"`    // its output may hold your private data; default true
+	OwnerOnly bool   `toml:"owner_only"` // usable only when you ask directly; default false
+	Approval  string `toml:"approval"`   // "always" (default), "when_private" or "never"
+}
+
+// DoesAct reports whether the tool is treated as acting on the world.
+func (t ExtensionTool) DoesAct() bool { return t.Acts == nil || *t.Acts }
+
+// IsPrivate reports whether the tool's output is treated as private.
+func (t ExtensionTool) IsPrivate() bool { return t.Private == nil || *t.Private }
 
 // Control is the local socket the CLI talks to (RFC 0007).
 type Control struct {
@@ -244,6 +275,11 @@ func (c Config) Validate() error {
 			return fmt.Errorf("config: [guard.%s] needs a model, a timeout and a valid effort", name)
 		}
 	}
+	for name, e := range c.Extensions {
+		if err := e.validate(name); err != nil {
+			return err
+		}
+	}
 	if c.Session.Idle <= 0 || c.Session.MaxMessages < 2 {
 		return fmt.Errorf("config: [session] idle and max_messages must be positive")
 	}
@@ -261,6 +297,45 @@ func (c Config) Validate() error {
 		}
 		if len(h.AllowLogins) > 0 && h.TailscaleSocket == "" {
 			return fmt.Errorf("config: [http] allow_logins needs tailscale_socket")
+		}
+	}
+	return nil
+}
+
+var (
+	extensionName = regexp.MustCompile(`^[a-z][a-z0-9]{0,19}$`)
+	envName       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
+
+func (e Extension) validate(name string) error {
+	at := fmt.Sprintf("config: [extensions.%s]", name)
+	switch {
+	case !extensionName.MatchString(name):
+		return fmt.Errorf("%s the name must be a lower-case word of at most 20 letters and digits", at)
+	case len(e.Command) == 0 || !filepath.IsAbs(e.Command[0]):
+		return fmt.Errorf(`%s command must start with the program's absolute path, like ["/usr/local/bin/thing"]`, at)
+	case e.Timeout < 0:
+		return fmt.Errorf("%s timeout can't be negative", at)
+	}
+	for _, v := range e.PassEnv {
+		if !envName.MatchString(v) {
+			return fmt.Errorf("%s pass_env holds names of variables, and %q isn't one", at, v)
+		}
+		// The key that pays for the model is the daemon's alone.
+		if strings.HasPrefix(strings.ToUpper(v), "ANTHROPIC_") {
+			return fmt.Errorf("%s pass_env can't hand over %s: the model provider's credentials stay with the daemon", at, v)
+		}
+	}
+	for tool, t := range e.Tools {
+		switch t.Approval {
+		case "", "always", "when_private":
+		case "never":
+			// The same rule built-in tools are held to (RFC 0005).
+			if t.DoesAct() {
+				return fmt.Errorf(`%s tool %q: approval = "never" needs acts = false; a tool that acts always asks`, at, tool)
+			}
+		default:
+			return fmt.Errorf(`%s tool %q: approval must be "always", "when_private" or "never"`, at, tool)
 		}
 	}
 	return nil

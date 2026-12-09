@@ -18,6 +18,7 @@ import (
 	"github.com/pasiphae00/aurilis/internal/channel"
 	"github.com/pasiphae00/aurilis/internal/config"
 	"github.com/pasiphae00/aurilis/internal/control"
+	"github.com/pasiphae00/aurilis/internal/extension"
 	"github.com/pasiphae00/aurilis/internal/guard"
 	"github.com/pasiphae00/aurilis/internal/llm"
 	"github.com/pasiphae00/aurilis/internal/module"
@@ -47,6 +48,7 @@ type Daemon struct {
 	loc     *time.Location
 	started time.Time
 	web     *web.Server // nil when the web surface is off
+	exts    []*extension.Host
 }
 
 // New builds the daemon: it opens the database and assembles every part, but starts
@@ -77,6 +79,7 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 	ok := false
 	defer func() {
 		if !ok {
+			d.stopExtensions()
 			db.Close()
 		}
 	}()
@@ -125,6 +128,11 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 			opening = append(opening, m.Opening)
 		}
 	}
+	extra, err := d.startExtensions(ctx, tools)
+	if err != nil {
+		return nil, err
+	}
+	tools = append(tools, extra...)
 	if d.tools, err = tool.NewRegistry(tools...); err != nil {
 		return nil, err
 	}
@@ -184,6 +192,7 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 // Run serves until ctx ends, then shuts down cleanly.
 func (d *Daemon) Run(ctx context.Context) error {
 	defer d.db.Close()
+	defer d.stopExtensions()
 	// Anything a previous run was in the middle of is reported, never retried.
 	lost, err := d.agent.Interrupted(ctx)
 	if err != nil {
@@ -391,6 +400,9 @@ func (d *Daemon) Status(ctx context.Context) (control.Status, error) {
 	st := control.Status{
 		Name: d.cfg.Assistant.Name, Version: buildinfo.Version, Started: d.started,
 		Mode: route.Describe(s, p, d.format), Tools: len(d.tools.All()), Jobs: d.sched.States(), Guards: []string{},
+	}
+	for _, e := range d.exts {
+		st.Extensions = append(st.Extensions, e.State())
 	}
 	if d.cfg.Guard.Policy.Enabled {
 		st.Guards = append(st.Guards, "policy")

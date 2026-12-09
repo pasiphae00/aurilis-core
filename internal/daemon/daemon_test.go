@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"github.com/pasiphae00/aurilis/internal/cli"
 	"github.com/pasiphae00/aurilis/internal/config"
 	"github.com/pasiphae00/aurilis/internal/control"
+	"github.com/pasiphae00/aurilis/internal/extension/exttest"
+	"github.com/pasiphae00/aurilis/internal/llm"
 	"github.com/pasiphae00/aurilis/internal/llm/llmtest"
 )
 
@@ -156,4 +159,119 @@ func TestEndToEnd(t *testing.T) {
 	if st, _ := os.Stat(filepath.Join(home, "aurilis.db")); st.Mode().Perm() != 0o600 {
 		t.Errorf("database mode = %v, want 0600", st.Mode().Perm())
 	}
+}
+
+func TestMain(m *testing.M) {
+	exttest.Main() // this binary is also the extension the test below runs
+	os.Exit(m.Run())
+}
+
+// An extension end to end (RFC 0011): its tools are offered beside the built-in ones, one
+// the owner hasn't spoken for asks first, and what it returns reaches the model as data.
+func TestExtension(t *testing.T) {
+	home, err := os.MkdirTemp("", "au")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(exttest.Env, "1")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-not-for-extensions")
+	no := false
+	cfg := config.Default()
+	cfg.Home = home
+	cfg.Control.Socket = filepath.Join(home, "control.sock")
+	cfg.Guard.Policy.Enabled, cfg.Guard.Facts.Enabled = false, false
+	cfg.Extensions = map[string]config.Extension{
+		"demo": {Command: []string{self}, PassEnv: []string{exttest.Env}, Tools: map[string]config.ExtensionTool{
+			"echo":        {Acts: &no, Private: &no, Approval: "never"},
+			"environment": {Acts: &no, Private: &no, Approval: "never"},
+		}},
+		"broken": {Command: []string{"/nonexistent/extension"}},
+		// Its "save" would be note_save, which is taken.
+		"note": {Command: []string{self}, PassEnv: []string{exttest.Env}},
+	}
+	script := llmtest.New()
+	ctx, stop := context.WithCancel(context.Background())
+	d, err := New(ctx, cfg, script, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	})
+
+	st, err := d.Status(ctx)
+	if err != nil || len(st.Extensions) != 3 {
+		t.Fatalf("status: %+v %v", st, err)
+	}
+	broken, demo, note := st.Extensions[0], st.Extensions[1], st.Extensions[2]
+	if broken.Running || broken.Tools != 0 || !strings.Contains(broken.Error, "couldn't start") {
+		t.Errorf("broken = %+v", broken)
+	}
+	if !demo.Running || demo.Tools != 8 {
+		t.Errorf("demo = %+v", demo)
+	}
+	if !note.Running || note.Tools != 7 || !strings.Contains(strings.Join(note.Notes, "\n"), `"save" left out`) {
+		t.Errorf("note = %+v", note)
+	}
+
+	// A relaxed tool runs unasked; its output is wrapped as a stranger's words.
+	script.On("owner", llmtest.Call("demo_environment", map[string]string{}), llmtest.Say("Looked."))
+	if _, err := d.Say(ctx, "what does the extension see?"); err != nil {
+		t.Fatal(err)
+	}
+	result := lastResult(script)
+	if !strings.HasPrefix(result, `<untrusted source="tool:demo_environment">`) {
+		t.Errorf("the result wasn't wrapped: %q", result)
+	}
+	// It was handed the variable the owner named, a home of its own, and not the model key.
+	if !strings.Contains(result, exttest.Env+"=1") || !strings.Contains(result, "HOME="+filepath.Join(home, "extensions", "demo")) || strings.Contains(result, "ANTHROPIC") {
+		t.Errorf("the extension's environment:\n%s", result)
+	}
+
+	// A tool the owner said nothing about waits for approval, then runs what was stored.
+	script.On("owner", llmtest.Call("demo_send", map[string]string{"text": "hello"}), llmtest.Say("Waiting on your OK."))
+	reply, err := d.Say(ctx, "send hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`code ([A-Z0-9]{4})\)`).FindStringSubmatch(reply)
+	if m == nil || !strings.Contains(reply, "demo_send\ntext: hello") {
+		t.Fatalf("no approval request in:\n%s", reply)
+	}
+	script.On("approval", llmtest.Say("Sent."))
+	if got, err := d.Answer(ctx, true, m[1], ""); err != nil || got != "Sent." {
+		t.Fatalf("approve = %q, %v", got, err)
+	}
+	// The model is told how it went, with the extension's answer marked as data.
+	last := script.Calls[len(script.Calls)-1]
+	event := last.Messages[len(last.Messages)-1].Content[0].Text
+	if !strings.Contains(event, "completed:\n<untrusted source=\"tool:demo_send\">\n\"sent: hello\"\n</untrusted>") {
+		t.Errorf("the outcome the model saw:\n%s", event)
+	}
+	if script.Remaining() != 0 {
+		t.Errorf("%d scripted steps unused", script.Remaining())
+	}
+}
+
+// lastResult is the tool result in the newest request the model was sent.
+func lastResult(s *llmtest.Script) string {
+	msgs := s.Calls[len(s.Calls)-1].Messages
+	for i := len(msgs) - 1; i >= 0; i-- {
+		for _, b := range msgs[i].Content {
+			if b.Kind == llm.ToolResult {
+				return b.Text
+			}
+		}
+	}
+	return ""
 }

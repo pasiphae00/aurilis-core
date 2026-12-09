@@ -1,8 +1,13 @@
 # Aurilis
 
-Software for software engineers. The first program is a personal assistant that runs as a
-daemon on your own machine: it holds one long conversation with you, acts through tools,
-and asks before it does anything that reaches the outside world.
+An engine for a personal agent. It runs as a daemon that works for one person: it holds one
+long conversation with you, acts for you through tools, and asks before it does anything
+that reaches the outside world.
+
+It is meant to be built on. Tools come from extensions, which are programs in any language
+([RFC 0011](rfcs/0011-extensions.md)); the engine decides how far each one is trusted, and
+you decide for it in the configuration. The command line, the web pages and the Mac app in
+this repository are surfaces on top of it.
 
 | Program | Language | What it is |
 |---|---|---|
@@ -49,6 +54,22 @@ The Mac app: `make dash`, then `apps/dash/scripts/install.sh`.
 - Output checked: replies are reviewed for unverified claims about the changing world.
 - Approvals: outside actions are stored, shown with a code, and run only on your OK.
 - Notes (long-term memory), reminders, and the provider's web search and fetch.
+- Extensions: any program that speaks the Model Context Protocol adds tools. A tool you
+  haven't spoken for always asks first, and its output is always treated as a stranger's.
+
+## Add a tool
+
+[`examples/extension/jotter.py`](examples/extension/jotter.py) is a whole extension in one
+file. Point the configuration at it and restart:
+
+    [extensions.jotter]
+    command = ["/usr/bin/python3", "/path/to/jotter.py"]
+
+    [extensions.jotter.tools.read]     # reading needs no approval; adding still asks
+    acts = false
+    approval = "never"
+
+`bin/aurilis status` shows each extension and anything of its that was left out.
 
 What it doesn't do yet is in [docs/backlog.md](docs/backlog.md).
 
