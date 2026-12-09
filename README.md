@@ -6,13 +6,15 @@ that reaches the outside world.
 
 It is meant to be built on. Tools come from extensions, which are programs in any language
 ([RFC 0011](rfcs/0011-extensions.md)); the engine decides how far each one is trusted, and
-you decide for it in the configuration. The command line, the web pages and the Mac app in
-this repository are surfaces on top of it.
+you decide for it in the configuration. Surfaces are clients of one API
+([RFC 0007](rfcs/0007-control-socket.md)): the command line, the web pages and the Mac app
+in this repository are three, and none of them reaches into the daemon.
 
 | Program | Language | What it is |
 |---|---|---|
 | `aurilisd` | Go | The daemon: engine, store, scheduler, control socket |
 | `aurilis` | Go | Command-line client |
+| `aurilis-web` | Go | The web pages, as a client of the daemon |
 | `apps/dash` | Swift | macOS menu-bar client |
 
 ## Run it

@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pasiphae00/aurilis/internal/approval"
-	"github.com/pasiphae00/aurilis/internal/textsafe"
-	"github.com/pasiphae00/aurilis/internal/tool"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/approval"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
 )
 
 // brief is an item's one-line description: the first line of what the owner was shown.

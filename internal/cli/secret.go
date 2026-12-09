@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/pasiphae00/aurilis/internal/control"
-	"github.com/pasiphae00/aurilis/internal/secret"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/secret"
 )
 
 // secrets is `aurilis secret`: saving the credentials tools use (RFC 0012). A value is

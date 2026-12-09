@@ -15,11 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/buildinfo"
-	"github.com/pasiphae00/aurilis/internal/channel"
-	"github.com/pasiphae00/aurilis/internal/config"
-	"github.com/pasiphae00/aurilis/internal/control"
-	"github.com/pasiphae00/aurilis/internal/web"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/buildinfo"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/config"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/web"
 )
 
 // Usage is the help text.
@@ -34,13 +34,15 @@ const Usage = `aurilis: talk to the Aurilis daemon on this machine
   aurilis mode                     which model the conversation runs on
   aurilis mode smart --hours 4     switch it
   aurilis checks                   what the guards flagged lately
+  aurilis history [N]              the last N things said, on any surface (default 20)
+  aurilis records [KIND]           what the assistant keeps: notes, reminders
   aurilis web link [NAME]          a one-time link that signs a browser in to the web pages
   aurilis secret set NAME          save a credential for extensions to use; you type it unseen
   aurilis secret list              which are saved, and which extensions are given each
   aurilis secret delete NAME
   aurilis version
 
-  --json           print status, approvals, checks and secret list as JSON
+  --json           print status, approvals, checks, history, records and secret list as JSON
   --instance NAME  the installed instance to talk to (/run/aurilis-NAME/control.sock)
   --socket PATH    the daemon's control socket (default: $AURILIS_SOCKET, else
                    control.sock under $AURILIS_HOME, else ~/.aurilis)
@@ -165,6 +167,8 @@ var commands = map[string]func(*control.Client, command, io.Reader, io.Writer) e
 	"checks":    checks,
 	"web":       webLink,
 	"secret":    secrets,
+	"history":   history,
+	"records":   records,
 }
 
 // text sends a command whose answer is a line of text, and prints it.
@@ -262,6 +266,76 @@ func status(c *control.Client, cmd command, _ io.Reader, out io.Writer) error {
 		}
 		for _, u := range s.Today {
 			fmt.Fprintf(&b, "today %s: %d calls, %d in, %d out, %d cached\n", u.Model, u.Calls, u.Input, u.Output, u.CacheRead)
+		}
+		return b.String()
+	})
+}
+
+// emit writes v with format, or as JSON.
+func emit[T any](cmd command, out io.Writer, v T, format func(T) string) error {
+	if cmd.json {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(v)
+	}
+	_, err := fmt.Fprint(out, format(v))
+	return err
+}
+
+func history(c *control.Client, cmd command, _ io.Reader, out io.Writer) error {
+	max := 20
+	if len(cmd.args) > 0 {
+		n, err := strconv.Atoi(cmd.args[0])
+		if err != nil || n < 1 {
+			return fmt.Errorf("history takes how many lines to show, a number")
+		}
+		max = n
+	}
+	var lines []control.Line
+	if err := c.Do(control.Request{Cmd: control.CmdHistory, Max: max}, &lines); err != nil {
+		return err
+	}
+	return emit(cmd, out, lines, func(lines []control.Line) string {
+		if len(lines) == 0 {
+			return "Nothing has been said yet.\n"
+		}
+		var b strings.Builder
+		for _, l := range lines {
+			who := l.Who
+			if who == "assistant" {
+				who = c.Hello.Name
+			}
+			fmt.Fprintf(&b, "%s  %s: %s\n", l.At.Local().Format("2006-01-02 15:04"), who, strings.ReplaceAll(l.Text, "\n", "\n    "))
+		}
+		return b.String()
+	})
+}
+
+func records(c *control.Client, cmd command, _ io.Reader, out io.Writer) error {
+	if len(cmd.args) == 0 {
+		var st control.Status
+		if err := c.Do(control.Request{Cmd: control.CmdStatus}, &st); err != nil {
+			return err
+		}
+		return emit(cmd, out, st.Records, func(kinds []string) string {
+			return "Kept: " + strings.Join(kinds, ", ") + "\nSee one with: aurilis records KIND\n"
+		})
+	}
+	var list []control.Record
+	if err := c.Do(control.Request{Cmd: control.CmdRecords, Name: cmd.args[0]}, &list); err != nil {
+		return err
+	}
+	return emit(cmd, out, list, func(list []control.Record) string {
+		if len(list) == 0 {
+			return "No " + cmd.args[0] + ".\n"
+		}
+		var b strings.Builder
+		for _, r := range list {
+			fmt.Fprintf(&b, "%d. %s", r.ID, strings.ReplaceAll(r.Text, "\n", " "))
+			if r.Detail != "" {
+				fmt.Fprintf(&b, " (%s)", r.Detail)
+			}
+			b.WriteString("\n")
 		}
 		return b.String()
 	})

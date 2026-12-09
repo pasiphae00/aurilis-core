@@ -26,15 +26,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/approval"
-	"github.com/pasiphae00/aurilis/internal/guard"
-	"github.com/pasiphae00/aurilis/internal/llm"
-	"github.com/pasiphae00/aurilis/internal/route"
-	"github.com/pasiphae00/aurilis/internal/session"
-	"github.com/pasiphae00/aurilis/internal/store"
-	"github.com/pasiphae00/aurilis/internal/textsafe"
-	"github.com/pasiphae00/aurilis/internal/tool"
-	"github.com/pasiphae00/aurilis/internal/usage"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/approval"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/guard"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/route"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/session"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/usage"
 )
 
 // Config is the agent's fixed setup.

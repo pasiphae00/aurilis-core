@@ -1,9 +1,16 @@
-# RFC 0007: Control socket
+# RFC 0007: The client API and the control socket
 
 Status: accepted
 
-The daemon's local interface is a unix socket. The network interface, off by default, is
-RFC 0008.
+Every surface the owner uses (the command line, the Mac app, the web pages, whatever
+someone builds next) is a client of the daemon, and this is the one API they are all built
+on. It is served on a unix socket on the daemon's machine.
+
+1a. A surface MUST be able to do everything it does through this API. Nothing in the
+    daemon is reserved for a surface that happens to live in this repository: the web
+    pages (RFC 0008) use it and nothing else, and run as a separate program to prove it.
+1b. What a surface needs and the API lacks is added here, for every surface, not reached
+    for some other way.
 
 1. The socket is `control.sock` in the home directory unless configured. Its mode is 0600.
 2. On accept, the daemon reads the peer's uid from the kernel (`SO_PEERCRED` on Linux,
@@ -16,21 +23,27 @@ RFC 0008.
 
 One JSON object per line, each way, at most 1 MiB a line.
 
-The daemon speaks first: `{"type":"result","data":{"protocol":1,"version":"…","name":"…"}}`.
-A client MUST check `protocol` and refuse to continue on a mismatch.
+The daemon speaks first:
+`{"type":"result","data":{"protocol":1,"version":"…","name":"…","timezone":"…"}}`.
+A client MUST check `protocol` and refuse to continue on a mismatch. Times cross the socket
+as instants; `timezone` is the owner's, for showing them.
 
 Requests carry `cmd`:
 
 | cmd | Fields | Answer (`data`) |
 |---|---|---|
 | `say` | `text` | `{text}`: the reply, with any notices |
-| `status` | | mode, guards, approvals waiting, jobs, extensions, today's usage |
+| `status` | | mode and the modes there are, guards, approvals waiting, jobs, extensions, the kinds of record kept, today's usage |
 | `approvals` | | list of open actions |
 | `approve` | `code`, `pick` | `{text}` |
 | `deny` | `code` | `{text}` |
 | `mode` | `mode`, `hours` | `{text}`; no `mode` asks |
 | `checks` | | recent guard results |
 | `listen` | | `{text}`; then `message` lines as they happen |
+| `history` | `max` | what the owner was shown on any surface, oldest first: `at`, `who`, `text` |
+| `records` | `name` | one kind of thing the assistant keeps: `id`, `text`, `detail` |
+| `record_add` | `name`, `text` | `{id}` |
+| `record_delete` | `name`, `id` | `{text}` |
 | `secrets` | | saved credentials: name, when changed, which extensions are given it |
 | `secret_set` | `name`, `value` | `{text}`. The value is never sent back (RFC 0012) |
 | `secret_delete` | `name` | `{text}` |
@@ -45,6 +58,21 @@ Replies carry `type`: `result` (with `data`), `error` (with `error`), or `messag
    credential's value.
 8. `internal/control` (Go) and `apps/dash/Sources/AurilisKit` (Swift) are the two
    implementations and MUST stay in step; `kitcheck` decodes lines from the Go encoder.
+9. **Records.** A module MAY offer what it keeps as a kind of record (RFC 0005): `notes`,
+   `reminders`. `status` lists the kinds. A surface lists, adds to and deletes from a kind
+   without knowing the module behind it; a kind that can't be added to or deleted from
+   says so. These are the owner's own acts, with no model in between, so none asks for
+   approval.
+10. In Go, `control.Remote` is the API over the socket, a connection per call, so a long
+    turn doesn't hold up anything else.
+
+## Not built
+
+- **Who a client is.** Everyone on the socket is the owner, and whether approval codes are
+  shown is one setting for the whole socket. A surface on a second device should be able
+  to be the one that sees codes while the others don't.
+- **Streaming.** `say` answers when the turn is done.
+- **Reaching it from another machine.** See "Future".
 
 ## Future
 

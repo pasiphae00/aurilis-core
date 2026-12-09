@@ -130,6 +130,11 @@ if [ ! -e "$etc/env" ]; then
 fi
 
 install -m 0755 "$here/aurilisd" "$here/aurilis" "$bin/"
+# The web pages as a program of their own (RFC 0008). Installed, not started: an instance
+# serves its pages from the daemon unless the operator runs this instead.
+if [ -f "$here/aurilis-web" ]; then
+  install -m 0755 "$here/aurilis-web" "$bin/"
+fi
 # The extensions shipped with Aurilis. None is on until an instance's configuration says so.
 if [ -d "$here/extensions" ]; then
   install -d -m 0755 "$root/usr/local/lib/aurilis"

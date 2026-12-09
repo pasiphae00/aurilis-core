@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/pasiphae00/aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
 )
 
 // Step answers one call: either a fixed response or an error.

@@ -33,6 +33,16 @@ model calls; `aurilis status` says so.
 Use that for what only a model can show: how it uses a tool's description, the guards, a
 whole conversation.
 
+## The web pages
+
+    dev/aurilis-web link laptop     # prints a one-time sign-in link
+    dev/aurilis-web serve           # then open the link: http://127.0.0.1:8788/...
+
+This runs the pages as their own program, a client of the development daemon over its
+control socket. It is also the example of how to build a surface: `internal/web` uses only
+`control.Remote`, and `aurilis history` and `aurilis records` show the same data from the
+command line.
+
 ## Trying mail
 
     dev/aurilis secret set mail_password

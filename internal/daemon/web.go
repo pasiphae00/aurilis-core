@@ -2,13 +2,13 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/control"
-	"github.com/pasiphae00/aurilis/internal/module/notes"
-	"github.com/pasiphae00/aurilis/internal/module/reminders"
-	"github.com/pasiphae00/aurilis/internal/store"
-	"github.com/pasiphae00/aurilis/internal/web"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/module"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
 )
 
 // The transcript is what the owner was shown, on any channel: their messages, the replies
@@ -37,15 +37,83 @@ func (d *Daemon) announce(ctx context.Context, kind, text string) error {
 	return d.hub.Send(ctx, kind, text)
 }
 
-// webBackend is the daemon as the web surface sees it. The web is an owner channel that is
-// shown approval codes: its users are identified by the network, one by one.
+// maxHistory is the most transcript lines one call returns.
+const maxHistory = 1000
+
+// History implements control.Backend: the last max lines of the transcript, oldest first.
+func (d *Daemon) History(ctx context.Context, max int) ([]control.Line, error) {
+	if max <= 0 || max > maxHistory {
+		max = maxHistory
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT at, who, text FROM (SELECT id, at, who, text FROM transcript ORDER BY id DESC LIMIT ?) ORDER BY id`, max)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []control.Line{}
+	for rows.Next() {
+		var l control.Line
+		var at int64
+		if err := rows.Scan(&at, &l.Who, &l.Text); err != nil {
+			return nil, err
+		}
+		l.At = store.Time(at)
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+func (d *Daemon) kind(name string) (module.Records, error) {
+	r, ok := d.records[name]
+	if !ok {
+		return r, fmt.Errorf("nothing is kept under %q; `status` lists what is", name)
+	}
+	return r, nil
+}
+
+// Records implements control.Backend: one kind of thing a module keeps.
+func (d *Daemon) Records(ctx context.Context, kind string) ([]control.Record, error) {
+	r, err := d.kind(kind)
+	if err != nil {
+		return nil, err
+	}
+	out, err := r.List(ctx)
+	if out == nil {
+		out = []control.Record{}
+	}
+	return out, err
+}
+
+// AddRecord implements control.Backend. The owner does this directly, from a surface, so
+// it asks for no approval: there is no model in between.
+func (d *Daemon) AddRecord(ctx context.Context, kind, text string) (int64, error) {
+	r, err := d.kind(kind)
+	if err != nil {
+		return 0, err
+	}
+	if r.Add == nil {
+		return 0, errors.New(kind + " can't be added from here")
+	}
+	// A credential pasted into a note is kept out of it, as out of the conversation.
+	return r.Add(ctx, d.secrets.Scrub(text))
+}
+
+// DeleteRecord implements control.Backend.
+func (d *Daemon) DeleteRecord(ctx context.Context, kind string, id int64) error {
+	r, err := d.kind(kind)
+	if err != nil {
+		return err
+	}
+	if r.Delete == nil {
+		return errors.New(kind + " can't be deleted from here")
+	}
+	return r.Delete(ctx, id)
+}
+
+// webBackend is the client API as the web surface hosted in this process gets it. It is
+// the same API the control socket serves, with one difference of policy: the web is an
+// owner channel that is shown approval codes whatever the socket is shown.
 type webBackend struct{ *Daemon }
-
-func (b webBackend) Name() string { return b.cfg.Assistant.Name }
-
-func (b webBackend) FormatTime(t time.Time) string { return b.format(t) }
-
-func (b webBackend) Modes() []string { return b.router.Modes() }
 
 func (b webBackend) Say(ctx context.Context, text string) (string, error) {
 	return b.say(ctx, text, true)
@@ -57,49 +125,4 @@ func (b webBackend) Answer(ctx context.Context, approve bool, code, pick string)
 
 func (b webBackend) Approvals(ctx context.Context) ([]control.Approval, error) {
 	return b.approvals(ctx, true)
-}
-
-func (b webBackend) Transcript(ctx context.Context, max int) ([]web.Line, error) {
-	rows, err := b.db.QueryContext(ctx, `SELECT at, who, text FROM (SELECT id, at, who, text FROM transcript ORDER BY id DESC LIMIT ?) ORDER BY id`, max)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []web.Line{}
-	for rows.Next() {
-		var l web.Line
-		var at int64
-		if err := rows.Scan(&at, &l.Who, &l.Text); err != nil {
-			return nil, err
-		}
-		l.At = store.Time(at)
-		out = append(out, l)
-	}
-	return out, rows.Err()
-}
-
-func (b webBackend) Reminders(ctx context.Context) ([]web.Reminder, error) {
-	list, err := reminders.Pending(ctx, b.db, b.format)
-	out := make([]web.Reminder, len(list))
-	for i, r := range list {
-		out[i] = web.Reminder{ID: r.ID, Text: r.Text, Due: r.Due}
-	}
-	return out, err
-}
-
-func (b webBackend) Notes(ctx context.Context) ([]web.Note, error) {
-	list, err := notes.List(ctx, b.db)
-	out := make([]web.Note, len(list))
-	for i, n := range list {
-		out[i] = web.Note{ID: n.ID, Text: n.Text}
-	}
-	return out, err
-}
-
-func (b webBackend) AddNote(ctx context.Context, text string) (int64, error) {
-	return notes.Add(ctx, b.db, time.Now(), text)
-}
-
-func (b webBackend) DeleteNote(ctx context.Context, id int64) error {
-	return notes.Delete(ctx, b.db, id)
 }

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/llm"
-	"github.com/pasiphae00/aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
 )
 
 func TestResumeCarryAndRecap(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/pasiphae00/aurilis/internal/textsafe"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
 )
 
 // Canonical is input in the one form that is stored, hashed and run: keys sorted, no

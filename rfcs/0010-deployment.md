@@ -32,7 +32,9 @@ for other people. Neither case is special.
    itself forward on start (RFC 0006).
 
 9. The installer puts the extensions shipped with Aurilis in `/usr/local/lib/aurilis/`.
-   None is switched on: an instance's configuration does that.
+   None is switched on: an instance's configuration does that. It installs `aurilis-web`
+   beside the other programs and doesn't run it: an instance's pages are served from its
+   daemon until the installer learns to run the pages as their own service (RFC 0008).
 10. Extensions (RFC 0011) run inside the instance's service, as its user and under the same
    confinement. One that needs more (a runtime that generates code at run time, a path
    outside the state directory) needs the unit loosened for that instance by the operator.

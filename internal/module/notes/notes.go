@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/module"
-	"github.com/pasiphae00/aurilis/internal/store"
-	"github.com/pasiphae00/aurilis/internal/textsafe"
-	"github.com/pasiphae00/aurilis/internal/tool"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/module"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
 )
 
 var migrations = []string{
@@ -124,6 +124,19 @@ func New(ctx context.Context, db *store.DB) (module.Module, error) {
 				},
 			}),
 		},
+		Records: []module.Records{{
+			Name: "notes",
+			List: func(ctx context.Context) ([]module.Record, error) {
+				all, err := List(ctx, db)
+				out := make([]module.Record, len(all))
+				for i, n := range all {
+					out[i] = module.Record{ID: n.ID, Text: n.Text}
+				}
+				return out, err
+			},
+			Add:    func(ctx context.Context, text string) (int64, error) { return Add(ctx, db, time.Now(), text) },
+			Delete: func(ctx context.Context, id int64) error { return Delete(ctx, db, id) },
+		}},
 		Opening: func(ctx context.Context) string {
 			all, err := List(ctx, db)
 			if err != nil || len(all) == 0 {

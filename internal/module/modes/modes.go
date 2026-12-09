@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/module"
-	"github.com/pasiphae00/aurilis/internal/route"
-	"github.com/pasiphae00/aurilis/internal/tool"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/module"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/route"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
 )
 
 type setIn struct {

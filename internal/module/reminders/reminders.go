@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/module"
-	"github.com/pasiphae00/aurilis/internal/sched"
-	"github.com/pasiphae00/aurilis/internal/store"
-	"github.com/pasiphae00/aurilis/internal/tool"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/module"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/sched"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
 )
 
 var migrations = []string{
@@ -120,8 +120,30 @@ func New(ctx context.Context, d Deps) (module.Module, error) {
 		}
 		return nil
 	}
+	cancel := func(ctx context.Context, id int64) error {
+		res, err := d.DB.ExecContext(ctx, `UPDATE reminders SET status = 'cancelled' WHERE id = ? AND status = 'pending'`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("no pending reminder %d", id)
+		}
+		return nil
+	}
 	return module.Module{
 		Name: "reminders",
+		Records: []module.Records{{
+			Name: "reminders",
+			List: func(ctx context.Context) ([]module.Record, error) {
+				all, err := pending(ctx)
+				out := make([]module.Record, len(all))
+				for i, r := range all {
+					out[i] = module.Record{ID: r.ID, Text: r.Text, Detail: r.Due}
+				}
+				return out, err
+			},
+			Delete: cancel,
+		}},
 		Tools: []tool.Tool{
 			tool.Must(tool.Spec[createIn]{
 				Name:        "reminder_create",
@@ -150,12 +172,8 @@ func New(ctx context.Context, d Deps) (module.Module, error) {
 				Description: "Cancel a pending reminder, by id.",
 				Evidence:    tool.State,
 				Run: func(ctx context.Context, in cancelIn, _ tool.Call) (any, error) {
-					res, err := d.DB.ExecContext(ctx, `UPDATE reminders SET status = 'cancelled' WHERE id = ? AND status = 'pending'`, in.ID)
-					if err != nil {
+					if err := cancel(ctx, in.ID); err != nil {
 						return nil, err
-					}
-					if n, _ := res.RowsAffected(); n == 0 {
-						return nil, fmt.Errorf("no pending reminder %d", in.ID)
 					}
 					return map[string]any{"cancelled": true}, nil
 				},
@@ -163,24 +181,4 @@ func New(ctx context.Context, d Deps) (module.Module, error) {
 		},
 		Jobs: []sched.Job{{Name: "reminders", Every: 20 * time.Second, Run: fire}},
 	}, nil
-}
-
-// Pending lists the reminders that haven't fired, for the status report.
-func Pending(ctx context.Context, db *store.DB, format func(time.Time) string) ([]Reminder, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, text, due_at FROM reminders WHERE status = 'pending' ORDER BY due_at`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Reminder{}
-	for rows.Next() {
-		var r Reminder
-		var due int64
-		if err := rows.Scan(&r.ID, &r.Text, &due); err != nil {
-			return nil, err
-		}
-		r.Due = format(store.Time(due))
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }

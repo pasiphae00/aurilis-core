@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pasiphae00/aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
 )
 
 func TestOffline(t *testing.T) {

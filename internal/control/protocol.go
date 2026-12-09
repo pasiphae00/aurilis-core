@@ -11,11 +11,12 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/channel"
-	"github.com/pasiphae00/aurilis/internal/extension"
-	"github.com/pasiphae00/aurilis/internal/guard"
-	"github.com/pasiphae00/aurilis/internal/sched"
-	"github.com/pasiphae00/aurilis/internal/usage"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/extension"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/guard"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/module"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/sched"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/usage"
 )
 
 // Protocol is the version both ends must share. It changes only when an existing message
@@ -36,6 +37,11 @@ const (
 	CmdChecks    = "checks"    // recent guard results
 	CmdListen    = "listen"    // start receiving what the daemon says unprompted
 	CmdWebLink   = "weblink"   // Text: a name; a one-time link that signs a browser in
+	// What a surface needs to show the conversation and what the assistant keeps.
+	CmdHistory      = "history"       // Max: what the owner was shown, oldest first
+	CmdRecords      = "records"       // Name: a kind of record, as Status lists them
+	CmdRecordAdd    = "record_add"    // Name, Text
+	CmdRecordDelete = "record_delete" // Name, ID
 	// Credentials (RFC 0012). A value travels this way only, and never comes back.
 	CmdSecrets      = "secrets"       // the saved credentials, by name
 	CmdSecretSet    = "secret_set"    // Name, Value
@@ -52,6 +58,8 @@ type Request struct {
 	Hours float64 `json:"hours,omitempty"`
 	Name  string  `json:"name,omitempty"`
 	Value string  `json:"value,omitempty"`
+	Max   int     `json:"max,omitempty"`
+	ID    int64   `json:"id,omitempty"`
 }
 
 // Reply types.
@@ -75,6 +83,24 @@ type Hello struct {
 	Protocol int    `json:"protocol"`
 	Version  string `json:"version"`
 	Name     string `json:"name"` // what the assistant is called
+	// Timezone is the owner's, as an IANA name. Times cross the socket as instants; a
+	// surface shows them in this zone.
+	Timezone string `json:"timezone"`
+}
+
+// Line is one thing said in the conversation, as the owner saw it on any surface.
+type Line struct {
+	At   time.Time `json:"at"`
+	Who  string    `json:"who"` // "owner", "assistant" or "daemon"
+	Text string    `json:"text"`
+}
+
+// Record is one thing the assistant keeps (a note, a reminder), as a surface shows it.
+type Record = module.Record
+
+// Added is the answer to record_add.
+type Added struct {
+	ID int64 `json:"id"`
 }
 
 // Text is the answer to say, approve, deny and mode.
@@ -110,6 +136,8 @@ type Status struct {
 	Approvals int           `json:"approvals"` // actions waiting for the owner
 	Waiting   int           `json:"waiting"`   // messages in the outbox, undelivered
 	Guards    []string      `json:"guards"`    // the checks that are on
+	Modes     []string      `json:"modes"`     // the modes the conversation can run in
+	Records   []string      `json:"records"`   // the kinds of record kept: "notes", "reminders"
 	Tools     int           `json:"tools"`
 	Jobs      []sched.State `json:"jobs"`
 	// Extensions are the programs that add tools (RFC 0011), and how each is doing.

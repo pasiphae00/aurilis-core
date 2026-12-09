@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/pasiphae00/aurilis/internal/cli"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/cli"
 )
 
 func main() {

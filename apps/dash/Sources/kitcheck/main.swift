@@ -13,10 +13,13 @@ func check(_ ok: Bool, _ what: String) {
 }
 
 // Lines exactly as the Go daemon writes them (internal/control), captured from a real run.
-let status = #"{"name":"Aurilis","version":"0.1.0","started":"2026-12-07T04:13:01.178819-05:00","mode":"standard (claude-opus-5-5)","approvals":1,"waiting":0,"guards":["policy","facts"],"tools":8,"jobs":[{"name":"approvals","every":"30s","last_run":"2026-12-07T04:13:01.2-05:00","runs":1,"failures":0},{"name":"reminders","every":"20s","last_error":"disk full","runs":3,"failures":1}],"extensions":[{"name":"broken","running":false,"tools":0,"error":"extension broken: couldn't start: fork/exec /nonexistent/extension: no such file or directory"},{"name":"demo","running":true,"tools":8,"notes":["tool \"shapeless\" left out: tool demo_shapeless: the input schema must be a JSON Schema of type object"]}],"today":null}"#
+let status = #"{"name":"Aurilis","version":"0.1.0","started":"2026-12-07T04:13:01.178819-05:00","mode":"standard (claude-opus-5-5)","approvals":1,"waiting":0,"guards":["policy","facts"],"modes":["standard","smart"],"records":["notes","reminders"],"tools":8,"jobs":[{"name":"approvals","every":"30s","last_run":"2026-12-07T04:13:01.2-05:00","runs":1,"failures":0},{"name":"reminders","every":"20s","last_error":"disk full","runs":3,"failures":1}],"extensions":[{"name":"broken","running":false,"tools":0,"error":"extension broken: couldn't start: fork/exec /nonexistent/extension: no such file or directory"},{"name":"demo","running":true,"tools":8,"notes":["tool \"shapeless\" left out: tool demo_shapeless: the input schema must be a JSON Schema of type object"]}],"today":null}"#
 let bare = #"{"name":"Aurilis","version":"0.1.0","started":"2026-12-07T04:13:01.178819-05:00","mode":"standard","approvals":0,"waiting":0,"guards":[],"tools":8,"jobs":[],"today":null}"#
 let approvals = #"[{"code":"K7RA","batch":3,"item":1,"tool":"mail_send","summary":"To: bob@example.com\n\nhi\nAction 0123456789ab","expires":"2026-12-07 04:43 EST"},{"batch":3,"item":2,"tool":"t","summary":"s","expires":"e"}]"#
 let secrets = #"[{"name":"mail_password","changed":"2026-12-09T16:40:02.123456-05:00","used_by":["mail"]},{"name":"spare","changed":"2026-12-09T16:40:02-05:00","used_by":[]}]"#
+let history = #"[{"at":"2026-12-09T16:17:58.538123-05:00","who":"owner","text":"hello"},{"at":"2026-12-09T16:17:59-05:00","who":"assistant","text":"Hi."}]"#
+let records = #"[{"id":1,"text":"stand up","detail":"2026-12-10 09:00 EST"},{"id":2,"text":"likes oat milk"}]"#
+let hello = #"{"protocol":1,"version":"0.1.0","name":"Aurilis","timezone":"America/New_York"}"#
 let message = #"{"id":7,"at":"2026-12-07T09:00:00Z","kind":"reminder","text":"⏰ stand up"}"#
 
 do {
@@ -28,6 +31,15 @@ do {
     check(s.jobs.count == 2 && s.jobs[1].lastError == "disk full" && s.jobs[0].lastRun != nil && s.jobs[1].lastRun == nil, "job states")
     // 04:13:01.178819 at -05:00 is 09:13:01.178819 UTC.
     check(abs(s.started.timeIntervalSince1970 - 1_796_634_781.178819) < 0.001, "a Go timestamp with microseconds: \(s.started.timeIntervalSince1970)")
+
+    check(s.modes == ["standard", "smart"] && s.records == ["notes", "reminders"], "modes and record kinds")
+    let lines = try d.decode([Line].self, from: Data(history.utf8))
+    check(lines.count == 2 && lines[0].who == "owner" && lines[1].text == "Hi.", "history")
+    let recs = try d.decode([Record].self, from: Data(records.utf8))
+    check(recs.count == 2 && recs[0].detail == "2026-12-10 09:00 EST" && recs[1].detail == nil, "records")
+    check(try d.decode(Hello.self, from: Data(hello.utf8)).timezone == "America/New_York", "the greeting's time zone")
+    let asked = String(data: try JSONEncoder().encode(Request.deleteRecord("notes", id: 2)), encoding: .utf8) ?? ""
+    check(asked.contains(#""cmd":"record_delete""#) && asked.contains(#""name":"notes""#) && asked.contains(#""id":2"#), "a record request: \(asked)")
 
     let sec = try d.decode([Secret].self, from: Data(secrets.utf8))
     check(sec.count == 2 && sec[0].name == "mail_password" && sec[0].usedBy == ["mail"] && sec[1].usedBy.isEmpty, "saved credentials")

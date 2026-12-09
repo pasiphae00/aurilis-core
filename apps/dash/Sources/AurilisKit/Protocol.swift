@@ -15,14 +15,20 @@ public struct Request: Encodable {
     public var pick: String?
     public var mode: String?
     public var hours: Double?
+    public var name: String?
+    public var max: Int?
+    public var id: Int?
 
-    public init(cmd: String, text: String? = nil, code: String? = nil, pick: String? = nil, mode: String? = nil, hours: Double? = nil) {
+    public init(cmd: String, text: String? = nil, code: String? = nil, pick: String? = nil, mode: String? = nil, hours: Double? = nil, name: String? = nil, max: Int? = nil, id: Int? = nil) {
         self.cmd = cmd
         self.text = text
         self.code = code
         self.pick = pick
         self.mode = mode
         self.hours = hours
+        self.name = name
+        self.max = max
+        self.id = id
     }
 
     public static func say(_ text: String) -> Request { Request(cmd: "say", text: text) }
@@ -33,6 +39,12 @@ public struct Request: Encodable {
     /// typed at a terminal that doesn't show it.
     public static let secrets = Request(cmd: "secrets")
     public static let listen = Request(cmd: "listen")
+    /// The last `max` things the owner was shown on any surface, oldest first.
+    public static func history(max: Int) -> Request { Request(cmd: "history", max: max) }
+    /// One kind of thing the assistant keeps, as `Status.records` lists them.
+    public static func records(_ kind: String) -> Request { Request(cmd: "records", name: kind) }
+    public static func addRecord(_ kind: String, text: String) -> Request { Request(cmd: "record_add", text: text, name: kind) }
+    public static func deleteRecord(_ kind: String, id: Int) -> Request { Request(cmd: "record_delete", name: kind, id: id) }
     public static func approve(_ code: String, pick: String? = nil) -> Request { Request(cmd: "approve", code: code, pick: pick) }
     public static func deny(_ code: String) -> Request { Request(cmd: "deny", code: code) }
     public static func mode(_ name: String? = nil, hours: Double? = nil) -> Request { Request(cmd: "mode", mode: name, hours: hours) }
@@ -43,6 +55,27 @@ public struct Hello: Decodable, Equatable {
     public var `protocol`: Int
     public var version: String
     public var name: String
+    /// The owner's time zone, as an IANA name. Absent from an older daemon.
+    public var timezone: String?
+}
+
+/// One thing said in the conversation, as the owner saw it.
+public struct Line: Decodable, Equatable {
+    public var at: Date
+    public var who: String
+    public var text: String
+}
+
+/// One thing the assistant keeps: a note, a reminder.
+public struct Record: Decodable, Equatable, Identifiable {
+    public var id: Int
+    public var text: String
+    public var detail: String?
+}
+
+/// The answer to record_add.
+public struct Added: Decodable, Equatable {
+    public var id: Int
 }
 
 /// The answer to say, approve, deny and mode.
@@ -131,6 +164,10 @@ public struct Status: Decodable, Equatable {
     public var approvals: Int
     public var waiting: Int
     public var guards: [String]
+    /// The modes the conversation can run in, and the kinds of record kept. Absent from
+    /// an older daemon.
+    public var modes: [String]?
+    public var records: [String]?
     public var tools: Int
     public var jobs: [JobState]
     /// Absent when no extension is configured.

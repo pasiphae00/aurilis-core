@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/pasiphae00/aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
 )
 
 // The request body is built partly from raw JSON (replayed blocks, tool schemas), so this

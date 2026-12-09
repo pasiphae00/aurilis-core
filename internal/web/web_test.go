@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"errors"
+	"go/parser"
+	"go/token"
 	"io"
 	"log/slog"
 	"net"
@@ -14,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/control"
-	"github.com/pasiphae00/aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
 )
 
 type fakeID map[string]string
@@ -33,14 +35,11 @@ type fakeBackend struct {
 	answers []string
 }
 
-func (f *fakeBackend) Name() string                  { return "Juno" }
-func (f *fakeBackend) FormatTime(t time.Time) string { return "then" }
-func (f *fakeBackend) Modes() []string               { return []string{"standard", "smart"} }
 func (f *fakeBackend) Say(_ context.Context, text string) (string, error) {
 	f.said = append(f.said, text)
 	return "reply to " + text, nil
 }
-func (f *fakeBackend) Transcript(context.Context, int) ([]Line, error) {
+func (f *fakeBackend) History(context.Context, int) ([]Line, error) {
 	return []Line{{Who: "assistant", Text: `<script>alert(1)</script>`}}, nil
 }
 func (f *fakeBackend) Answer(_ context.Context, approve bool, code, pick string) (string, error) {
@@ -54,19 +53,27 @@ func (f *fakeBackend) Mode(_ context.Context, mode string, _ float64) (string, e
 	return "now " + mode, nil
 }
 func (f *fakeBackend) Status(context.Context) (control.Status, error) {
-	return control.Status{Name: "Juno", Mode: "standard"}, nil
+	return control.Status{Name: "Juno", Mode: "standard", Modes: []string{"standard", "smart"}, Records: []string{"notes"}}, nil
 }
 func (f *fakeBackend) Approvals(context.Context) ([]control.Approval, error) {
 	return []control.Approval{{Code: "K7RA", Batch: 1, Item: 1, Tool: "send", Summary: "To: <b>"}}, nil
 }
 func (f *fakeBackend) Checks(context.Context) (control.Checks, error) { return nil, nil }
-func (f *fakeBackend) Reminders(context.Context) ([]Reminder, error)  { return nil, nil }
-func (f *fakeBackend) Notes(context.Context) ([]Note, error)          { return f.notes, nil }
-func (f *fakeBackend) AddNote(_ context.Context, text string) (int64, error) {
+func (f *fakeBackend) Records(_ context.Context, kind string) ([]control.Record, error) {
+	if kind != "notes" {
+		return nil, errors.New("nothing is kept under " + kind)
+	}
+	out := make([]control.Record, len(f.notes))
+	for i, n := range f.notes {
+		out[i] = control.Record{ID: n.ID, Text: n.Text}
+	}
+	return out, nil
+}
+func (f *fakeBackend) AddRecord(_ context.Context, _, text string) (int64, error) {
 	f.notes = append(f.notes, Note{ID: int64(len(f.notes) + 1), Text: text})
 	return int64(len(f.notes)), nil
 }
-func (f *fakeBackend) DeleteNote(_ context.Context, id int64) error {
+func (f *fakeBackend) DeleteRecord(_ context.Context, _ string, id int64) error {
 	if id != 1 {
 		return errors.New("no note")
 	}
@@ -89,7 +96,7 @@ func newServer(t *testing.T, b Backend) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Server{Backend: b, Devices: devices, Log: quiet, URL: "https://box.example.com", Hosts: []string{"box.example.com"}}
+	return &Server{Backend: b, Name: "Juno", Devices: devices, Log: quiet, URL: "https://box.example.com", Hosts: []string{"box.example.com"}}
 }
 
 // signIn adds a device the way the owner does, and returns its cookie.
@@ -414,5 +421,30 @@ func TestBehindProxy(t *testing.T) {
 	}
 	if code := get(me, true, ""); code != 403 {
 		t.Errorf("no address at all: %d", code)
+	}
+}
+
+// The pages are built on the client API and nothing else of the daemon's (RFC 0008): that
+// is what lets them run as a program of their own. This keeps it so.
+func TestBuiltOnTheClientAPIOnly(t *testing.T) {
+	allowed := map[string]bool{"control": true, "peercred": true, "store": true}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range parsed.Imports {
+			path := strings.Trim(imp.Path.Value, `"`)
+			if _, pkg, ours := strings.Cut(path, "/pasiphae-aurilis/internal/"); ours && !allowed[pkg] {
+				t.Errorf("%s imports internal/%s: the web surface may use only the client API (control), its own store, and peercred", f, pkg)
+			}
+		}
 	}
 }

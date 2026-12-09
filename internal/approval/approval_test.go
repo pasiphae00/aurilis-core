@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
 )
 
 func TestNewCode(t *testing.T) {

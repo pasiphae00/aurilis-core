@@ -18,7 +18,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/pasiphae00/aurilis/internal/secret"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/secret"
 )
 
 // Duration is a time.Duration written as text: "30s", "24h".

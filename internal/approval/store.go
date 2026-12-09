@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
 )
 
 // TTL is how long an approval waits. A batch expires as one, at its first item's time.

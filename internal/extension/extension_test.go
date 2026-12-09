@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/extension/exttest"
-	"github.com/pasiphae00/aurilis/internal/tool"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/extension/exttest"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
 )
 
 func TestMain(m *testing.M) {

@@ -18,12 +18,12 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/pasiphae00/aurilis/internal/buildinfo"
-	"github.com/pasiphae00/aurilis/internal/config"
-	"github.com/pasiphae00/aurilis/internal/daemon"
-	"github.com/pasiphae00/aurilis/internal/llm"
-	"github.com/pasiphae00/aurilis/internal/llm/anthropic"
-	"github.com/pasiphae00/aurilis/internal/llm/offline"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/buildinfo"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/config"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/daemon"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm/anthropic"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm/offline"
 )
 
 func main() {

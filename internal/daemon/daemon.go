@@ -9,30 +9,31 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/agent"
-	"github.com/pasiphae00/aurilis/internal/approval"
-	"github.com/pasiphae00/aurilis/internal/buildinfo"
-	"github.com/pasiphae00/aurilis/internal/channel"
-	"github.com/pasiphae00/aurilis/internal/config"
-	"github.com/pasiphae00/aurilis/internal/control"
-	"github.com/pasiphae00/aurilis/internal/extension"
-	"github.com/pasiphae00/aurilis/internal/guard"
-	"github.com/pasiphae00/aurilis/internal/llm"
-	"github.com/pasiphae00/aurilis/internal/module"
-	"github.com/pasiphae00/aurilis/internal/module/modes"
-	"github.com/pasiphae00/aurilis/internal/module/notes"
-	"github.com/pasiphae00/aurilis/internal/module/reminders"
-	"github.com/pasiphae00/aurilis/internal/route"
-	"github.com/pasiphae00/aurilis/internal/sched"
-	"github.com/pasiphae00/aurilis/internal/secret"
-	"github.com/pasiphae00/aurilis/internal/session"
-	"github.com/pasiphae00/aurilis/internal/store"
-	"github.com/pasiphae00/aurilis/internal/tool"
-	"github.com/pasiphae00/aurilis/internal/usage"
-	"github.com/pasiphae00/aurilis/internal/web"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/agent"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/approval"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/buildinfo"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/config"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/extension"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/guard"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/module"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/module/modes"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/module/notes"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/module/reminders"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/route"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/sched"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/secret"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/session"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/usage"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/web"
 )
 
 // Daemon is the running service.
@@ -51,6 +52,7 @@ type Daemon struct {
 	web     *web.Server // nil when the web surface is off
 	exts    []*extension.Host
 	secrets *secret.Store
+	records map[string]module.Records // what modules keep, by kind
 }
 
 // New builds the daemon: it opens the database and assembles every part, but starts
@@ -128,7 +130,14 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 	var tools []tool.Tool
 	var jobs []sched.Job
 	var opening []func(context.Context) string
+	d.records = map[string]module.Records{}
 	for _, m := range mods {
+		for _, r := range m.Records {
+			if _, dup := d.records[r.Name]; dup {
+				return nil, fmt.Errorf("daemon: two modules keep records called %q", r.Name)
+			}
+			d.records[r.Name] = r
+		}
 		tools = append(tools, m.Tools...)
 		jobs = append(jobs, m.Jobs...)
 		if m.Opening != nil {
@@ -184,7 +193,9 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 		if err != nil {
 			return nil, err
 		}
-		d.web = &web.Server{Backend: webBackend{d}, Devices: devices, Log: log, URL: h.URL, Hosts: h.Hosts, Allow: h.AllowLogins}
+		// The web surface is a client like any other: it is handed the client API
+		// (RFC 0007) and nothing else of the daemon's.
+		d.web = &web.Server{Backend: webBackend{d}, Name: cfg.Assistant.Name, Location: loc, Devices: devices, Log: log, URL: h.URL, Hosts: h.Hosts, Allow: h.AllowLogins}
 		if h.ProxyUID != nil {
 			d.web.ProxyUID = *h.ProxyUID
 		}
@@ -253,7 +264,7 @@ func (d *Daemon) format(t time.Time) string { return d.agent.FormatTime(t) }
 
 // Hello implements control.Backend.
 func (d *Daemon) Hello() control.Hello {
-	return control.Hello{Protocol: control.Protocol, Version: buildinfo.Version, Name: d.cfg.Assistant.Name}
+	return control.Hello{Protocol: control.Protocol, Version: buildinfo.Version, Name: d.cfg.Assistant.Name, Timezone: d.cfg.Assistant.Timezone}
 }
 
 // hidden stands in for an approval code on a socket that isn't shown them.
@@ -409,7 +420,12 @@ func (d *Daemon) Status(ctx context.Context) (control.Status, error) {
 	st := control.Status{
 		Name: d.cfg.Assistant.Name, Version: buildinfo.Version, Started: d.started,
 		Mode: route.Describe(s, p, d.format), Tools: len(d.tools.All()), Jobs: d.sched.States(), Guards: []string{},
+		Modes: d.router.Modes(), Records: []string{},
 	}
+	for kind := range d.records {
+		st.Records = append(st.Records, kind)
+	}
+	sort.Strings(st.Records)
 	for _, e := range d.exts {
 		s := e.State()
 		for _, name := range d.cfg.Extensions[s.Name].Secrets {

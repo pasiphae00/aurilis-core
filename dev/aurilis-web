@@ -1,0 +1,9 @@
+#!/bin/sh
+# The web pages as a client of the development daemon that dev/run.sh starts.
+#
+#   dev/aurilis-web serve          then open http://127.0.0.1:8788
+#   dev/aurilis-web link laptop    a one-time link that signs a browser in
+root=$(cd "$(dirname "$0")/.." && pwd)
+cmd=${1:-serve}
+[ $# -gt 0 ] && shift
+AURILIS_HOME="$root/.dev" exec "$root/bin/aurilis-web" "$cmd" --url http://127.0.0.1:8788 --listen 127.0.0.1:8788 "$@"

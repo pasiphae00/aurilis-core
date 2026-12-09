@@ -14,8 +14,8 @@ it, are meant to be built by other people:
 
 - **Tools** come from modules compiled into the daemon (RFC 0005) and from extensions, which
   are separate programs in any language (RFC 0011).
-- **Surfaces** are clients. The command line and the Mac app use the control socket
-  (RFC 0007); the web surface (RFC 0008) is served by the daemon today.
+- **Surfaces** are clients of one API (RFC 0007). The command line, the Mac app and the web
+  pages are all built on it; none reaches into the daemon.
 
 What the engine keeps for itself is what makes acting for someone safe: the turn pipeline,
 the treatment of untrusted text and private data, approvals, and the guards. Nothing built
@@ -29,6 +29,7 @@ The assistant's name is configuration. "Aurilis" is the product.
 |---|---|---|
 | `aurilisd` | Go | The daemon: engine, store, scheduler, control socket |
 | `aurilis` | Go | The owner's command-line client |
+| `aurilis-web` | Go | The web pages, as a client (RFC 0008) |
 | `apps/dash` | Swift | macOS menu-bar client |
 
 1. The engine and every command-line program MUST be Go. Native apps are Swift. Other
@@ -46,9 +47,9 @@ per responsibility, and dependencies point one way:
     agent                           the turn pipeline
     module/*                        features: tools, tables, jobs
     control                         the socket protocol, server and client
-    web                             the HTTP surface: /chat, /ops, /library
+    web                             the web pages, built on control alone
     daemon                          wiring; the only package that knows every other
-    cli                             the aurilis command
+    cli, webcmd                     the aurilis and aurilis-web commands
 
 4. Only `internal/llm/anthropic` MAY import a model provider's SDK. Everything else sees
    `llm.Client`. `internal/llm/offline` is a stand-in that calls nothing, for development

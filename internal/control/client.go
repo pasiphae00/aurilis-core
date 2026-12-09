@@ -9,7 +9,7 @@ import (
 	"net"
 	"syscall"
 
-	"github.com/pasiphae00/aurilis/internal/channel"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
 )
 
 // Client is a connection to the daemon. One goroutine reads the socket for the life of the

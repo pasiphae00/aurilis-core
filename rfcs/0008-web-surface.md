@@ -2,9 +2,24 @@
 
 Status: accepted
 
-The daemon serves HTTP so the owner can reach the assistant from a browser, on any device.
-It is off unless `[http] listen` is set. It makes no assumption about the network it is
-on: the same surface works on a private network and on the internet.
+The web surface lets the owner reach the assistant from a browser, on any device. It makes
+no assumption about the network it is on: the same pages work on a private network and on
+the internet.
+
+It is a client of the daemon, not part of it.
+
+0a. The pages MUST be built on the client API (RFC 0007) and nothing else of the daemon's.
+    `internal/web` imports `control`, and a test fails if it imports the agent, a module
+    or the daemon.
+0b. They run in one of two places, with the same code:
+    - **inside the daemon**, when `[http] listen` is set. This is what the installer sets
+      up today. Here the pages are shown approval codes whatever the socket is (rule 10).
+    - **as `aurilis-web`**, a program of its own on the same machine, reaching the daemon
+      over the control socket. It keeps its sign-ins in a directory of its own, and
+      `aurilis-web link` makes a sign-in link. Whether it is shown approval codes is the
+      socket's setting, because the socket can't yet tell one client from another.
+0c. Hosting inside the daemon is how it started, not where it is going: once `aurilis-web`
+    is what the installer runs, `[http]` and the Tailscale check leave the daemon.
 
 ## Areas
 
@@ -50,7 +65,7 @@ Three areas, and everything new goes under one of them:
    hostile DNS name can't make a browser treat the daemon as its own origin.
 8. A state-changing request that a browser says came from another site is refused.
 9. Request bodies are limited to 256 KiB.
-10. The web is an owner channel that is shown approval codes.
+10. Hosted in the daemon, the web is an owner channel that is shown approval codes.
 11. A turn started over HTTP runs to completion even if the client goes away.
 12. **Optional second lock.** On a machine with Tailscale, `allow_logins` also requires the
     caller's address to belong to a listed login, by asking the machine's own Tailscale

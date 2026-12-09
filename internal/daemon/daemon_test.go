@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/channel"
-	"github.com/pasiphae00/aurilis/internal/cli"
-	"github.com/pasiphae00/aurilis/internal/config"
-	"github.com/pasiphae00/aurilis/internal/control"
-	"github.com/pasiphae00/aurilis/internal/extension/exttest"
-	"github.com/pasiphae00/aurilis/internal/llm"
-	"github.com/pasiphae00/aurilis/internal/llm/llmtest"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/cli"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/config"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/extension/exttest"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm/llmtest"
 )
 
 // The whole service, end to end, with a scripted model: the real database, the real socket

@@ -9,8 +9,8 @@ package module
 import (
 	"context"
 
-	"github.com/pasiphae00/aurilis/internal/sched"
-	"github.com/pasiphae00/aurilis/internal/tool"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/sched"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
 )
 
 // Module is one feature's contribution to the daemon.
@@ -20,4 +20,24 @@ type Module struct {
 	Jobs  []sched.Job
 	// Opening, if set, gives a paragraph of standing context for a fresh conversation.
 	Opening func(context.Context) string
+	// Records are what the module keeps that the owner may look at from any surface.
+	Records []Records
+}
+
+// Record is one thing a module keeps, as a surface shows it.
+type Record struct {
+	ID     int64  `json:"id"`
+	Text   string `json:"text"`
+	Detail string `json:"detail,omitempty"` // a line beside the text: when a reminder is due
+}
+
+// Records is one kind of thing a module keeps ("notes", "reminders"), offered to every
+// surface through the client API (RFC 0007). A surface needs to know nothing about the
+// module to list it. The owner uses these directly, so nothing here asks for approval.
+type Records struct {
+	Name string // a lower-case word, unique across modules
+	List func(ctx context.Context) ([]Record, error)
+	// Add and Delete are nil when the owner can't do that to this kind from a surface.
+	Add    func(ctx context.Context, text string) (int64, error)
+	Delete func(ctx context.Context, id int64) error
 }

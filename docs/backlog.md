@@ -27,12 +27,17 @@ owner, then the surfaces.
 - **The owner's profile.** The personal information the agent works from (who they are,
   addresses, preferences), as something structured the owner can see and correct, beside
   free-form notes.
-- **A client API for surfaces.** The control socket is nine commands shaped for the CLI and
-  the Mac app, and the web surface calls the daemon in-process and reaches into two
-  modules. One versioned API that every surface uses, the web included, so a surface can be
-  written without touching the daemon.
-- **Move the web surface out.** Once that API exists, `/chat`, `/ops` and `/library` are a
-  reference client, and the Tailscale lock is a deployment choice instead of engine code.
+- **Finish moving the web surface out.** The pages are built on the client API alone
+  (RFC 0007) and run as `aurilis-web`, a program of their own; a test proves it against a
+  real daemon. What is left is deployment: a service unit for `aurilis-web`, the installer
+  running it and making the first sign-in link with it, then deleting `[http]`,
+  `aurilis web link` and the Tailscale check from the daemon. Not done here because the
+  installer's test runs only on Linux.
+- **Who a client is.** Approval codes are shown or hidden for the whole control socket. A
+  client should be able to be the one device that sees them (RFC 0007, "Not built"). Until
+  then `aurilis-web` is shown codes only if every socket client is.
+- **Records from extensions.** A module can offer what it keeps to every surface; an
+  extension can't yet.
 - **Extensions, further** (RFC 0011, "Not built"): evidence that counts as a live lookup,
   jobs and events from an extension, the protocol over HTTP.
 
@@ -58,7 +63,6 @@ Each of these is an extension unless it turns out to need the engine's tables.
   and into the conversation later. Decide whether they should.
 
 - Streaming replies, so a long answer appears as it is written.
-- Per-channel approval policy (which channels see codes) beyond the one socket flag.
 - Usage shown as cost, not only tokens.
 - Direct tests for `guard`, `tool`, `control` and `sched`, which are covered only through
   the packages that use them.

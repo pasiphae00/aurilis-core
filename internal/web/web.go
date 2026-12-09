@@ -25,16 +25,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/control"
-	"github.com/pasiphae00/aurilis/internal/peercred"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/peercred"
 )
 
 // Line is one thing said in the conversation, as the owner saw it.
-type Line struct {
-	At   time.Time `json:"at"`
-	Who  string    `json:"who"` // "owner", "assistant" or "daemon"
-	Text string    `json:"text"`
-}
+type Line = control.Line
 
 // Note is one saved fact.
 type Note struct {
@@ -49,29 +45,31 @@ type Reminder struct {
 	Due  string `json:"due"`
 }
 
-// Backend is the daemon, seen from the web.
+// Backend is the daemon's client API (RFC 0007), or as much of it as these pages use. The
+// surface is built on this and nothing else of the daemon's, so it runs the same inside
+// the daemon and as a program of its own (cmd/aurilis-web, over the control socket).
 type Backend interface {
-	Name() string
-	FormatTime(time.Time) string
 	Say(ctx context.Context, text string) (string, error)
-	Transcript(ctx context.Context, max int) ([]Line, error)
+	History(ctx context.Context, max int) ([]control.Line, error)
 	Answer(ctx context.Context, approve bool, code, pick string) (string, error)
 	Mode(ctx context.Context, mode string, hours float64) (string, error)
-	Modes() []string
 	Status(ctx context.Context) (control.Status, error)
 	Approvals(ctx context.Context) ([]control.Approval, error)
 	Checks(ctx context.Context) (control.Checks, error)
-	Reminders(ctx context.Context) ([]Reminder, error)
-	Notes(ctx context.Context) ([]Note, error)
-	AddNote(ctx context.Context, text string) (int64, error)
-	DeleteNote(ctx context.Context, id int64) error
+	Records(ctx context.Context, kind string) ([]control.Record, error)
+	AddRecord(ctx context.Context, kind, text string) (int64, error)
+	DeleteRecord(ctx context.Context, kind string, id int64) error
 }
 
 // Server serves the surface.
 type Server struct {
 	Backend Backend
-	Devices *Devices
-	Log     *slog.Logger
+	// Name is what the assistant is called, and Location the owner's time zone: both
+	// from the daemon's greeting.
+	Name     string
+	Location *time.Location
+	Devices  *Devices
+	Log      *slog.Logger
 	// URL is how the owner reaches the surface, "https://aurilis.example.com". Sign-in
 	// links are built from it, and cookies are HTTPS-only when it is.
 	URL string
@@ -135,6 +133,28 @@ func (s *Server) network(r *http.Request, allow map[string]bool) (from string, e
 		err = errors.New("web: the caller's login isn't allowed")
 	}
 	return from, err
+}
+
+// when is a time as the owner reads it.
+func (s *Server) when(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	loc := s.Location
+	if loc == nil {
+		loc = time.UTC
+	}
+	return t.In(loc).Format("2006-01-02 15:04 MST")
+}
+
+// kept lists one kind of record, or nothing if this daemon doesn't keep that kind.
+func (s *Server) kept(ctx context.Context, st control.Status, kind string) ([]control.Record, error) {
+	for _, k := range st.Records {
+		if k == kind {
+			return s.Backend.Records(ctx, kind)
+		}
+	}
+	return nil, nil
 }
 
 func (s *Server) cookieName() string {
@@ -447,7 +467,7 @@ type head struct {
 
 func (s *Server) head(r *http.Request, title, problem string) head {
 	dev, ok := r.Context().Value(deviceKey{}).(Device)
-	return head{Title: title, Name: s.Backend.Name(), Device: dev.Name, SignedIn: ok, Error: problem}
+	return head{Title: title, Name: s.Name, Device: dev.Name, SignedIn: ok, Error: problem}
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
@@ -463,7 +483,7 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, data any
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) { s.chatPage(w, r, http.StatusOK, "") }
 
 func (s *Server) chatPage(w http.ResponseWriter, r *http.Request, status int, problem string) {
-	lines, err := s.Backend.Transcript(r.Context(), shown)
+	lines, err := s.Backend.History(r.Context(), shown)
 	if err != nil {
 		status, problem = http.StatusInternalServerError, err.Error()
 	}
@@ -480,9 +500,9 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request, status int, pr
 	for i, l := range lines {
 		who := l.Who
 		if who == "assistant" {
-			who = s.Backend.Name()
+			who = s.Name
 		}
-		rows[i] = row{who, s.Backend.FormatTime(l.At), l.Text}
+		rows[i] = row{who, s.when(l.At), l.Text}
 	}
 	s.render(w, status, "chat", struct {
 		head
@@ -528,7 +548,11 @@ func (s *Server) opsPage(w http.ResponseWriter, r *http.Request, status int, pro
 	st, err := s.Backend.Status(ctx)
 	approvals, err2 := s.Backend.Approvals(ctx)
 	checks, err3 := s.Backend.Checks(ctx)
-	reminders, err4 := s.Backend.Reminders(ctx)
+	due, err4 := s.kept(ctx, st, "reminders")
+	reminders := make([]Reminder, len(due))
+	for i, r := range due {
+		reminders[i] = Reminder{ID: r.ID, Text: r.Text, Due: r.Detail}
+	}
 	devices, err5 := s.Devices.List(ctx)
 	if err := errors.Join(err, err2, err3, err4, err5); err != nil {
 		status, problem = http.StatusInternalServerError, err.Error()
@@ -539,14 +563,14 @@ func (s *Server) opsPage(w http.ResponseWriter, r *http.Request, status int, pro
 			return
 		}
 		writeJSON(w, status, map[string]any{
-			"status": st, "approvals": approvals, "checks": checks, "reminders": reminders, "modes": s.Backend.Modes(), "devices": devices,
+			"status": st, "approvals": approvals, "checks": checks, "reminders": reminders, "modes": st.Modes, "devices": devices,
 		})
 		return
 	}
 	me, _ := r.Context().Value(deviceKey{}).(Device)
 	rows := make([]deviceRow, len(devices))
 	for i, d := range devices {
-		rows[i] = deviceRow{d.ID, d.Name, s.Backend.FormatTime(d.LastSeen), d.ID == me.ID}
+		rows[i] = deviceRow{d.ID, d.Name, s.when(d.LastSeen), d.ID == me.ID}
 	}
 	var batches []batch
 	for _, a := range approvals {
@@ -564,7 +588,7 @@ func (s *Server) opsPage(w http.ResponseWriter, r *http.Request, status int, pro
 		Reminders []Reminder
 		Checks    control.Checks
 		Devices   []deviceRow
-	}{s.head(r, "Ops", problem), st, s.Backend.FormatTime(st.Started), batches, s.Backend.Modes(), reminders, checks, rows})
+	}{s.head(r, "Ops", problem), st, s.when(st.Started), batches, st.Modes, reminders, checks, rows})
 }
 
 func (s *Server) answer(approve bool) http.HandlerFunc {
@@ -614,7 +638,11 @@ func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) libraryPage(w http.ResponseWriter, r *http.Request, status int, problem string) {
-	notes, err := s.Backend.Notes(r.Context())
+	kept, err := s.Backend.Records(r.Context(), "notes")
+	notes := make([]Note, len(kept))
+	for i, n := range kept {
+		notes[i] = Note{ID: n.ID, Text: n.Text}
+	}
 	if err != nil {
 		status, problem = http.StatusInternalServerError, err.Error()
 	}
@@ -638,7 +666,7 @@ func (s *Server) addNote(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, err, s.libraryPage)
 		return
 	}
-	id, err := s.Backend.AddNote(r.Context(), in["text"])
+	id, err := s.Backend.AddRecord(r.Context(), "notes", in["text"])
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, err, s.libraryPage)
 		return
@@ -649,7 +677,7 @@ func (s *Server) addNote(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteNote(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err == nil {
-		err = s.Backend.DeleteNote(r.Context(), id)
+		err = s.Backend.DeleteRecord(r.Context(), "notes", id)
 	}
 	if err != nil {
 		s.fail(w, r, http.StatusNotFound, errors.New("no such note"), s.libraryPage)

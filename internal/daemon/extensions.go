@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/config"
-	"github.com/pasiphae00/aurilis/internal/control"
-	"github.com/pasiphae00/aurilis/internal/extension"
-	"github.com/pasiphae00/aurilis/internal/tool"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/config"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/extension"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
 )
 
 // startExtensions runs the configured extensions (RFC 0011) and returns their tools. One

@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/pasiphae00/aurilis/internal/channel"
-	"github.com/pasiphae00/aurilis/internal/peercred"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/peercred"
 )
 
 // Backend is what the socket serves: the daemon, seen from a client.
@@ -26,6 +26,10 @@ type Backend interface {
 	Approvals(ctx context.Context) ([]Approval, error)
 	Checks(ctx context.Context) (Checks, error)
 	WebLink(ctx context.Context, name string) (string, error)
+	History(ctx context.Context, max int) ([]Line, error)
+	Records(ctx context.Context, kind string) ([]Record, error)
+	AddRecord(ctx context.Context, kind, text string) (int64, error)
+	DeleteRecord(ctx context.Context, kind string, id int64) error
 	Secrets(ctx context.Context) ([]Secret, error)
 	SetSecret(ctx context.Context, name, value string) (string, error)
 	DeleteSecret(ctx context.Context, name string) (string, error)
@@ -160,6 +164,17 @@ func (s *Server) serve(ctx context.Context, c net.Conn) {
 			var t string
 			t, err = s.Backend.WebLink(ctx, req.Text)
 			out = Text{t}
+		case CmdHistory:
+			out, err = s.Backend.History(ctx, req.Max)
+		case CmdRecords:
+			out, err = s.Backend.Records(ctx, req.Name)
+		case CmdRecordAdd:
+			var id int64
+			id, err = s.Backend.AddRecord(ctx, req.Name, req.Text)
+			out = Added{id}
+		case CmdRecordDelete:
+			err = s.Backend.DeleteRecord(ctx, req.Name, req.ID)
+			out = Text{"deleted"}
 		case CmdSecrets:
 			out, err = s.Backend.Secrets(ctx)
 		case CmdSecretSet:

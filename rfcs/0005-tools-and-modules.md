@@ -28,8 +28,9 @@ about it is declared as data:
 
 ## Modules
 
-A module is one feature: its tools, its tables (own migration set), its periodic jobs, and
-optionally a paragraph of opening context for a fresh conversation.
+A module is one feature: its tools, its tables (own migration set), its periodic jobs,
+optionally a paragraph of opening context for a fresh conversation, and optionally the
+records it keeps, offered to every surface by kind (RFC 0007).
 
 7. A module MUST NOT read another module's tables.
 8. A module that is off contributes nothing. The model is never offered a tool that can't

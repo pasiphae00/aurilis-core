@@ -17,7 +17,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 
-	"github.com/pasiphae00/aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
 )
 
 // Client talks to the Claude API.

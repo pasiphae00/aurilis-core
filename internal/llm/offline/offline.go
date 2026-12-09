@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/pasiphae00/aurilis/internal/llm"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
 )
 
 // Client is an llm.Client that calls nothing.

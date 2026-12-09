@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pasiphae00/aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
 )
 
 // Signing in (RFC 0009). The daemon keeps a list of devices: browsers the owner has signed
