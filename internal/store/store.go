@@ -191,4 +191,7 @@ CREATE TABLE outbox (
 );
 CREATE INDEX outbox_undelivered ON outbox(delivered_at) WHERE delivered_at IS NULL;
 `,
+	// Whether text from outside (a web page, mail, an extension's output) has entered the
+	// conversation (RFC 0003).
+	`ALTER TABLE sessions ADD COLUMN outside INTEGER NOT NULL DEFAULT 0`,
 }

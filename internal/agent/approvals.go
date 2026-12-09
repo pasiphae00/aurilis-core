@@ -81,7 +81,7 @@ func (a *Agent) approve(ctx context.Context, code string, pick *approval.Selecti
 		return Result{Reply: err.Error()}, nil
 	}
 	var results []itemOutcome
-	private := false
+	var m marks
 	for _, it := range skipped {
 		if ok, err := a.Approvals.Claim(ctx, now, it.ID, approval.Declined); err != nil {
 			return Result{}, err
@@ -97,8 +97,10 @@ func (a *Agent) approve(ctx context.Context, code string, pick *approval.Selecti
 		}
 		if ok {
 			results = append(results, r)
-			if t, known := a.Tools.Get(it.Tool); known && t.Private {
-				private = true
+			// What the action returned goes into the conversation with its outcome.
+			if t, known := a.Tools.Get(it.Tool); known {
+				m.private = m.private || t.Private
+				m.outside = m.outside || t.Untrusted
 			}
 		}
 	}
@@ -124,11 +126,11 @@ func (a *Agent) approve(ctx context.Context, code string, pick *approval.Selecti
 		message = code + ":\n" + strings.Join(lines, "\n")
 	}
 	if !ran {
-		a.note(ctx, event, private)
+		a.note(ctx, event, m)
 		return Result{Reply: message}, nil
 	}
 	follow, err := a.turn(ctx, tool.FollowUp, a.stamp("[Event from the scheduler, not typed by the owner]\n"+event+
-		"\nIf your earlier messages said you'd do something once this was approved, or it's the obvious next step of what the owner asked for, do it now. Otherwise reply with one short line saying what's now done."), private)
+		"\nIf your earlier messages said you'd do something once this was approved, or it's the obvious next step of what the owner asked for, do it now. Otherwise reply with one short line saying what's now done."), m)
 	if err != nil {
 		// The actions ran; a failed follow-up must not hide that.
 		a.Log.Error("agent: follow-up after approval failed", "batch", items[0].Batch, "error", err)
@@ -200,7 +202,7 @@ func (a *Agent) decline(ctx context.Context, code string) (string, error) {
 	if len(denied) == 0 {
 		return fmt.Sprintf("Action %s was already handled.", code), nil
 	}
-	a.note(ctx, fmt.Sprintf("The owner declined an approval (batch %d); nothing in it was carried out:\n%s", denied[0].a.Batch, outcomeLines(denied)), false)
+	a.note(ctx, fmt.Sprintf("The owner declined an approval (batch %d); nothing in it was carried out:\n%s", denied[0].a.Batch, outcomeLines(denied)), marks{})
 	if len(denied) == 1 {
 		return fmt.Sprintf("Cancelled (%s).", code), nil
 	}
@@ -259,7 +261,7 @@ func (a *Agent) Expired(ctx context.Context) ([]string, error) {
 			it = "it"
 		}
 		notices = append(notices, fmt.Sprintf("Expired %s: %s. Ask again if you still want %s.", at, strings.Join(briefs, "; "), it))
-		a.note(ctx, fmt.Sprintf("An approval expired unanswered at %s (batch %d); nothing in it was carried out, and the owner was told to ask again if they still want it:\n%s", at, items[0].Batch, strings.Join(lines, "\n")), false)
+		a.note(ctx, fmt.Sprintf("An approval expired unanswered at %s (batch %d); nothing in it was carried out, and the owner was told to ask again if they still want it:\n%s", at, items[0].Batch, strings.Join(lines, "\n")), marks{})
 	}
 	return notices, nil
 }
@@ -279,7 +281,7 @@ func (a *Agent) Interrupted(ctx context.Context) ([]string, error) {
 		notices = append(notices, fmt.Sprintf("I restarted while running an approved action, so I can't tell whether it took effect: %s. Check before asking again.", brief(it, 120)))
 	}
 	if len(lost) > 0 {
-		a.note(ctx, "The daemon restarted while approved actions were running. Whether they took effect is unknown; the owner was told to check:\n"+strings.Join(notices, "\n"), false)
+		a.note(ctx, "The daemon restarted while approved actions were running. Whether they took effect is unknown; the owner was told to check:\n"+strings.Join(notices, "\n"), marks{})
 	}
 	return notices, nil
 }

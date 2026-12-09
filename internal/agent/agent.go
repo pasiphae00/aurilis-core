@@ -161,6 +161,13 @@ type conv struct {
 	id      int64 // 0 for a throwaway conversation
 	history []llm.Message
 	private bool
+	outside bool // text from outside has been read: a page, mail, another program's output
+}
+
+// marks are what a message brings into the conversation with it.
+type marks struct {
+	private bool // the owner's private data
+	outside bool // text from outside
 }
 
 func (a *Agent) append(ctx context.Context, c *conv, msgs ...llm.Message) error {
@@ -169,6 +176,28 @@ func (a *Agent) append(ctx context.Context, c *conv, msgs ...llm.Message) error 
 		return nil
 	}
 	return a.Sessions.Append(ctx, a.Now(), c.id, msgs...)
+}
+
+func (a *Agent) markOutside(ctx context.Context, c *conv) {
+	if c.outside {
+		return
+	}
+	c.outside = true
+	if c.id != 0 {
+		if err := a.Sessions.MarkOutside(ctx, c.id); err != nil {
+			a.Log.Error("agent: couldn't mark the session as holding outside text", "error", err)
+		}
+	}
+}
+
+// mark applies what a message brings with it.
+func (a *Agent) mark(ctx context.Context, c *conv, m marks) {
+	if m.private {
+		a.markPrivate(ctx, c)
+	}
+	if m.outside {
+		a.markOutside(ctx, c)
+	}
 }
 
 func (a *Agent) markPrivate(ctx context.Context, c *conv) {
@@ -197,7 +226,7 @@ func (a *Agent) open(ctx context.Context, r run) (*conv, []llm.Block, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	c := &conv{id: s.ID, history: s.History, private: s.Private}
+	c := &conv{id: s.ID, history: s.History, private: s.Private, outside: s.Outside}
 	if !s.Fresh {
 		return c, nil, nil
 	}
@@ -207,16 +236,14 @@ func (a *Agent) open(ctx context.Context, r run) (*conv, []llm.Block, error) {
 			parts = append(parts, p)
 		}
 	}
-	recap, private, err := a.Sessions.Recap(ctx, s.ID, a.cfg.Name, 30_000)
+	recap, private, outside, err := a.Sessions.Recap(ctx, s.ID, a.cfg.Name, 30_000)
 	if err != nil {
 		return nil, nil, err
 	}
 	if recap != "" {
 		parts = append(parts, "The previous conversation (most recent part), for continuity:\n"+recap)
 		// Privacy is judged on the whole previous conversation, not just the carried tail.
-		if private {
-			a.markPrivate(ctx, c)
-		}
+		a.mark(ctx, c, marks{private: private, outside: outside})
 	}
 	return c, []llm.Block{llm.TextBlock(strings.Join(parts, "\n\n"))}, nil
 }
@@ -269,10 +296,10 @@ func (a *Agent) Receive(ctx context.Context, text string, bare bool) (Result, er
 	if pre.Verdict == guard.Block {
 		// The model never sees the request, so it can't start on it; the event lets it
 		// explain later.
-		a.note(ctx, fmt.Sprintf("The policy check refused the owner's last message before you saw it (%s). Don't do it another way.", pre.Reason), false)
+		a.note(ctx, fmt.Sprintf("The policy check refused the owner's last message before you saw it (%s). Don't do it another way.", pre.Reason), marks{})
 		return Result{Reply: pre.Refusal()}, nil
 	}
-	res, err := a.turn(ctx, tool.Owner, a.stamp(text), false)
+	res, err := a.turn(ctx, tool.Owner, a.stamp(text), marks{})
 	if err != nil {
 		return res, err
 	}
@@ -300,7 +327,7 @@ func contains(list []string, s string) bool {
 func (a *Agent) Event(ctx context.Context, description string, private bool) (Result, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.turn(ctx, tool.Event, a.stamp("[Event from the scheduler, not typed by the owner]\n"+description), private)
+	return a.turn(ctx, tool.Event, a.stamp("[Event from the scheduler, not typed by the owner]\n"+description), marks{private: private})
 }
 
 // Note records something the daemon did on its own (a reminder it sent, an approval that
@@ -309,18 +336,16 @@ func (a *Agent) Event(ctx context.Context, description string, private bool) (Re
 func (a *Agent) Note(ctx context.Context, description string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.note(ctx, description, true)
+	a.note(ctx, description, marks{private: true})
 }
 
-func (a *Agent) note(ctx context.Context, description string, private bool) {
+func (a *Agent) note(ctx context.Context, description string, m marks) {
 	c, opening, err := a.open(ctx, a.newRun(ctx, tool.Owner))
 	if err != nil {
 		a.Log.Error("agent: couldn't record an event", "error", err)
 		return
 	}
-	if private {
-		a.markPrivate(ctx, c)
-	}
+	a.mark(ctx, c, m)
 	// Notes replay text the daemon or the model produced earlier, so their links are inert.
 	ev := llm.TextBlock(a.stamp("[Event, for context only; no reply needed]\n" + textsafe.Defang(description)))
 	if err := a.append(ctx, c, llm.Message{Role: llm.User, Content: append(opening, ev)}); err != nil {
@@ -331,25 +356,23 @@ func (a *Agent) note(ctx context.Context, description string, private bool) {
 // Task runs one self-contained job outside the owner's conversation, so recurring work
 // doesn't flood the chat history. Nothing is persisted. Its instructions were written by
 // the model earlier, possibly under the influence of untrusted content, so the run counts
-// as holding private data.
+// as holding private data and text from outside.
 func (a *Agent) Task(ctx context.Context, text string) (Result, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	r := a.newRun(ctx, tool.Task)
-	c := &conv{private: true}
+	c := &conv{private: true, outside: true}
 	c.history = []llm.Message{{Role: llm.User, Content: []llm.Block{llm.TextBlock(a.stamp("[Standing task run by the scheduler, not typed by the owner]\n" + text))}}}
 	return a.loop(ctx, r, c)
 }
 
-func (a *Agent) turn(ctx context.Context, kind tool.Turn, text string, private bool) (Result, error) {
+func (a *Agent) turn(ctx context.Context, kind tool.Turn, text string, m marks) (Result, error) {
 	r := a.newRun(ctx, kind)
 	c, opening, err := a.open(ctx, r)
 	if err != nil {
 		return Result{}, err
 	}
-	if private {
-		a.markPrivate(ctx, c)
-	}
+	a.mark(ctx, c, m)
 	if err := a.append(ctx, c, llm.Message{Role: llm.User, Content: append(opening, llm.TextBlock(text))}); err != nil {
 		return Result{}, err
 	}
@@ -441,6 +464,10 @@ func (a *Agent) steps(ctx context.Context, r run, c *conv, b *batch) (Result, er
 			switch {
 			case !ours: // a hosted tool: the web
 				draft.Live = true
+				// The provider ran it and the model has already read what came back, as
+				// the provider sent it: this is the one way outside text gets in unwrapped
+				// (RFC 0003). The mark is what the daemon can still do about it.
+				a.markOutside(ctx, c)
 			case t.Evidence == tool.Live:
 				draft.Live = true
 			case t.Evidence == tool.Lookup:
@@ -487,19 +514,18 @@ func (a *Agent) steps(ctx context.Context, r run, c *conv, b *batch) (Result, er
 
 		// Calls in this same step count too: a step that reads mail and publishes at once
 		// still asks.
-		private := c.private
+		m := marks{private: c.private, outside: c.outside}
 		for _, call := range calls {
-			if t, ok := a.Tools.Get(call.Name); ok && t.Private {
-				private = true
+			if t, ok := a.Tools.Get(call.Name); ok {
+				m.private = m.private || t.Private
+				m.outside = m.outside || t.Untrusted
 			}
 		}
 		results := make([]llm.Block, 0, len(calls))
 		for _, call := range calls {
-			results = append(results, a.runTool(ctx, r, call, private, req, b, &res))
+			results = append(results, a.runTool(ctx, r, call, m, req, b, &res))
 		}
-		if private {
-			a.markPrivate(ctx, c)
-		}
+		a.mark(ctx, c, m)
 		// The call and its results are stored together, so history never holds an
 		// unanswered call.
 		if err := a.append(ctx, c, out.Message, llm.Message{Role: llm.User, Content: results}); err != nil {
@@ -566,7 +592,7 @@ func status(id, state, note string, extra map[string]any) llm.Block {
 }
 
 // runTool runs one tool call, or stores it for approval.
-func (a *Agent) runTool(ctx context.Context, r run, call llm.Block, private bool, req string, b *batch, res *Result) llm.Block {
+func (a *Agent) runTool(ctx context.Context, r run, call llm.Block, m marks, req string, b *batch, res *Result) llm.Block {
 	fail := func(msg string) llm.Block { return llm.ResultBlock(call.ID, msg, true) }
 	t, ok := a.Tools.Get(call.Name)
 	if !ok {
@@ -598,7 +624,7 @@ func (a *Agent) runTool(ctx context.Context, r run, call llm.Block, private bool
 				map[string]any{"batch": dup.Batch, "expires": a.FormatTime(dup.ExpiresAt)})
 		}
 	}
-	ask := t.Approval == tool.Always || (t.Approval == tool.WhenPrivate && private)
+	ask := t.Approval == tool.Always || (t.Approval == tool.WhenPrivate && m.private) || (t.Approval == tool.WhenOutside && m.outside)
 
 	// The policy check, before anything runs or asks. It can only refuse or add a note;
 	// approval itself is unchanged.

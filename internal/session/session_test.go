@@ -46,7 +46,7 @@ func TestResumeCarryAndRecap(t *testing.T) {
 	if !d.Fresh || d.Private {
 		t.Fatalf("fresh: %+v", d)
 	}
-	text, private, err := s.Recap(ctx, d.ID, "Aurilis", 10_000)
+	text, private, _, err := s.Recap(ctx, d.ID, "Aurilis", 10_000)
 	if err != nil || !private || !strings.Contains(text, "Owner/event: hello\n  Owner: fake") || !strings.Contains(text, "Aurilis: hi") {
 		t.Fatalf("recap = %q private=%v err=%v", text, private, err)
 	}

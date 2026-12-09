@@ -12,7 +12,10 @@ tools and a fixed output schema; it never shares the conversation's context.
    the outside world, events, file contents.
 2. Untrusted text MUST reach the model inside `<untrusted source="…">` tags, and MUST be
    neutralised first so it can't close the tag or imitate the daemon's own markers
-   (`internal/textsafe`).
+   (`internal/textsafe`). The one exception is the provider's own web search and fetch
+   (RFC 0002): the provider runs them inside the model call, so the model has read the
+   page, in the provider's framing, before the daemon sees anything. Rule 18 is what the
+   daemon does about that.
 3. Invisible and direction-changing characters are stripped from all inbound text, and the
    fact that some were removed is told to the model.
 4. A tool declares `Untrusted` when its output can carry a stranger's words; the agent does
@@ -54,3 +57,20 @@ tools and a fixed output schema; it never shares the conversation's context.
 
 16. Every verdict other than allow is recorded with its reason and shown by `aurilis checks`.
 17. A guard that is switched off contributes nothing and `aurilis status` says which are on.
+
+## Outside text and what lasts
+
+Wrapping tells the model that a stranger's text is data. It doesn't make the model immune
+to it. The harm that matters most is the kind that outlasts the conversation: a saved note
+is read at the start of every later one, so a note a web page talked the model into saving
+would speak to it for ever.
+
+18. A session is marked as holding outside text once the model has used a hosted web tool,
+    or a tool that is `Untrusted` has run, including one the owner approved. Like the
+    private mark it is a column, it is never unset, and it passes to the session a recap
+    seeds. A standing task always counts as holding it.
+19. A tool whose approval rule is `WhenOutside` runs without asking in a session with no
+    such mark and needs approval in one that has it. Saving a note is such a tool: the
+    owner reads the exact text before it is kept.
+20. Saved notes open a conversation labelled as records, not instructions, and neutralised
+    like any untrusted text.

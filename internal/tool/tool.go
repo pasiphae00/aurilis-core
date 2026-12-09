@@ -39,6 +39,10 @@ const (
 	// WhenPrivate: the tool publishes something, which is harmless unless private data is
 	// in the conversation to leak. It runs unasked only while none is.
 	WhenPrivate
+	// WhenOutside: the tool leaves something that outlasts the conversation (a saved note
+	// that every later conversation opens with). It runs unasked only while no text from
+	// outside is in the conversation to have put it up to it.
+	WhenOutside
 )
 
 // Evidence is what a tool's results are worth to the fact check on a reply.

@@ -13,7 +13,7 @@ about it is declared as data:
 | `Untrusted` | Output may hold a stranger's words; wrap it |
 | `OwnerOnly` | Only a turn the owner started may call it |
 | `Acts` | Reaches a third party or the outside world; the policy guard judges each call |
-| `Approval` | `Never`, `Always`, or `WhenPrivate` (RFC 0004) |
+| `Approval` | `Never`, `Always`, `WhenPrivate` or `WhenOutside` (RFC 0003, 0004) |
 | `Evidence` | `Lookup`, `State` or `Live`: what a call proves, for the fact guard |
 
 1. The JSON schema is generated from the Go input type. Input is decoded strictly: unknown

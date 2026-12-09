@@ -11,10 +11,6 @@ owner, then the surfaces.
 
 - **A live model call.** Everything is tested against a scripted model, and the request
   JSON is checked by test, but no request has been accepted by the real API from this tree.
-- **Hosted web results.** The provider's web search and fetch return blocks the engine
-  keeps as they came. Whether that text reaches the model outside the untrusted wrapper of
-  RFC 0003 hasn't been traced. If it does, the RFC names the exception or a hosted web
-  call marks the session.
 - **The mail extension** against a real IMAP and SMTP server.
 - **The installer** copying the shipped extensions: `deploy/install_test.sh` runs only on
   Linux and wasn't run after that change.
@@ -56,6 +52,10 @@ Each of these is an extension unless it turns out to need the engine's tables.
   `show_codes` semantics per channel.
 
 ## Engine
+
+- **What else lasts.** Saving a note asks once outside text is in the conversation
+  (RFC 0003). Reminders and mode changes don't: a reminder's text comes back to the owner
+  and into the conversation later. Decide whether they should.
 
 - Streaming replies, so a long answer appears as it is written.
 - Per-channel approval policy (which channels see codes) beyond the one socket flag.

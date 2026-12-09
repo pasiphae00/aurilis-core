@@ -69,6 +69,8 @@ message because the configuration leaves it strict.
 
 ## Not built
 
+- `when_outside` as an approval rule for an extension's tool. An extension that keeps
+  things for later (a memory, a task list) can only be `always` or `never` today.
 - Evidence. An extension tool that reads is `Lookup`; none can be marked `Live`, so the
   fact guard doesn't count one as a look at the world.
 - Jobs and events. An extension can't start a turn; only modules can.
