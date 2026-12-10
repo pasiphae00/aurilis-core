@@ -149,6 +149,10 @@ func New(ctx context.Context, d Deps) (module.Module, error) {
 				Name:        "reminder_create",
 				Description: "Set a reminder: the owner gets the text as a message at the given time.",
 				Evidence:    tool.State,
+				// A reminder is said to the owner later, in the daemon's voice. One set
+				// after reading a stranger's text could be the stranger's, so then it asks.
+				Approval: tool.WhenOutside,
+				Summary:  func(in createIn) string { return "Remind you at " + in.At + ": " + in.Text },
 				Run: func(ctx context.Context, in createIn, c tool.Call) (any, error) {
 					at, _ := time.Parse(time.RFC3339, in.At)
 					if !at.After(c.Now) {

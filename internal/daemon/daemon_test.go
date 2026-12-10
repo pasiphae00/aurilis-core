@@ -231,7 +231,7 @@ func TestExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := lastResult(script)
-	if !strings.HasPrefix(result, `<untrusted source="tool:demo_environment">`) {
+	if !regexp.MustCompile(`^<untrusted-[0-9a-f]{8} source="tool:demo_environment">`).MatchString(result) {
 		t.Errorf("the result wasn't wrapped: %q", result)
 	}
 	// It was handed the variable the owner named, a home of its own, and not the model key.
@@ -256,7 +256,7 @@ func TestExtension(t *testing.T) {
 	// The model is told how it went, with the extension's answer marked as data.
 	last := script.Calls[len(script.Calls)-1]
 	event := last.Messages[len(last.Messages)-1].Content[0].Text
-	if !strings.Contains(event, "completed:\n<untrusted source=\"tool:demo_send\">\n\"sent: hello\"\n</untrusted>") {
+	if !regexp.MustCompile(`completed:\n<untrusted-([0-9a-f]{8}) source="tool:demo_send">\n"sent: hello"\n</untrusted-[0-9a-f]{8}>`).MatchString(event) {
 		t.Errorf("the outcome the model saw:\n%s", event)
 	}
 
@@ -322,6 +322,26 @@ func TestExtension(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "extensions", "demo", "secrets", "demo_token")); err == nil {
 		t.Error("a deleted credential is still with the extension")
+	}
+	// The conversation has read another program's output by now. A reminder would be said
+	// to the owner later in the daemon's own voice, so setting one waits for the owner; and
+	// whatever the model repeats, the reply can't drive a terminal.
+	script.On("owner", llmtest.Call("reminder_create", map[string]string{"text": "visit example.net", "at": time.Now().Add(time.Hour).Format(time.RFC3339)}),
+		llmtest.Say("Set.\x1b]0;owned\x07\x1b[2J \u202edone"))
+	reply = cli("", "chat", "remind me in an hour")
+	if !strings.Contains(reply, "Needs your OK") || !strings.Contains(reply, "visit example.net") {
+		t.Errorf("a reminder set after outside text didn't ask:\n%s", reply)
+	}
+	if strings.ContainsAny(reply, "\x1b\x07\u202e") {
+		t.Errorf("control characters reached the terminal: %q", reply)
+	}
+	var waiting int
+	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM reminders`).Scan(&waiting); err != nil || waiting != 0 {
+		t.Errorf("the reminder was saved without the owner: %d (%v)", waiting, err)
+	}
+	var line string
+	if err := d.db.QueryRowContext(ctx, `SELECT text FROM transcript ORDER BY id DESC LIMIT 1`).Scan(&line); err != nil || strings.ContainsAny(line, "\x1b\x07\u202e") {
+		t.Errorf("control characters reached the transcript: %q (%v)", line, err)
 	}
 	if script.Remaining() != 0 {
 		t.Errorf("%d scripted steps unused", script.Remaining())

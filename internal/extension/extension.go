@@ -8,6 +8,7 @@
 package extension
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,8 @@ const (
 	maxTools        = 200
 	maxDescription  = 1024     // characters of a tool's description the model is shown
 	maxSchema       = 64 << 10 // bytes of one tool's input schema
+	maxSchemaProse  = 500      // characters of one description inside a schema
+	maxSchemaDepth  = 32       // levels of nesting in a schema
 	startTimeout    = 15 * time.Second
 	// A stopped extension is started again when a tool of its is next called, but not more
 	// often than this: one that dies on start must not be spun in a loop.
@@ -317,11 +320,16 @@ func (h *Host) build(l listed) (tool.Tool, error) {
 	if trust.Acts {
 		evidence = tool.State
 	}
+	// The schema is in the model's prompt too, and its descriptions are free text.
+	schema, err := cleanSchema(l.InputSchema)
+	if err != nil {
+		return tool.Tool{}, err
+	}
 	theirs := l.Name
 	return tool.NewRaw(tool.Raw{
 		Name:        h.cfg.Name + "_" + local,
 		Description: fmt.Sprintf("[from the %s extension] %s", h.cfg.Name, textsafe.Neutralize(string(desc))),
-		Schema:      l.InputSchema,
+		Schema:      schema,
 		Private:     trust.Private,
 		OwnerOnly:   trust.OwnerOnly,
 		Acts:        trust.Acts,
@@ -333,6 +341,71 @@ func (h *Host) build(l listed) (tool.Tool, error) {
 			return h.call(ctx, theirs, input)
 		},
 	})
+}
+
+// cleanSchema is an extension's input schema as the model is shown it. A schema is mostly
+// structure, but its descriptions, titles and examples are the extension's own words, placed
+// in the prompt outside any wrapper. So they are cut and neutralised like its tool
+// description, and nothing anywhere in the schema carries a hidden character.
+func cleanSchema(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return raw, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, errors.New("its input schema isn't valid JSON")
+	}
+	v, err := cleanSchemaValue(v, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(v)
+}
+
+// prose is the schema keywords whose value is text for a reader, not structure.
+var prose = map[string]bool{"description": true, "title": true, "$comment": true, "markdownDescription": true}
+
+func cleanSchemaValue(v any, key string, depth int) (any, error) {
+	if depth > maxSchemaDepth {
+		return nil, errors.New("its input schema is nested too deeply")
+	}
+	switch x := v.(type) {
+	case string:
+		if !prose[key] {
+			return textsafe.StripInvisible(x), nil
+		}
+		if r := []rune(x); len(r) > maxSchemaProse {
+			x = string(r[:maxSchemaProse])
+		}
+		return textsafe.Neutralize(x), nil
+	case []any:
+		for i := range x {
+			c, err := cleanSchemaValue(x[i], key, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			x[i] = c
+		}
+		return x, nil
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, c := range x {
+			// Under "properties" the keys are parameter names, not keywords.
+			child := k
+			if key == "properties" || key == "$defs" || key == "definitions" || key == "patternProperties" {
+				child = ""
+			}
+			c, err := cleanSchemaValue(c, child, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out[textsafe.StripInvisible(k)] = c
+		}
+		return out, nil
+	}
+	return v, nil
 }
 
 // call runs one tool. If the extension has stopped it is started again first.

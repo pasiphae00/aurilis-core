@@ -90,7 +90,9 @@ func (r Result) Message() string {
 			parts = append(parts, p)
 		}
 	}
-	return strings.Join(parts, Separator)
+	// The reply can repeat what the model read. Whatever that was, it can't drive the
+	// owner's terminal or reorder what they see.
+	return textsafe.Display(strings.Join(parts, Separator))
 }
 
 // Agent runs turns.
@@ -704,7 +706,7 @@ func (a *Agent) render(t tool.Tool, out any) string {
 	}
 	s = a.scrub(s)
 	if len(s) > a.cfg.MaxToolResult {
-		s = s[:a.cfg.MaxToolResult] + "\n[result truncated]"
+		s = textsafe.Clip(s, a.cfg.MaxToolResult) + "\n[result truncated]"
 	}
 	if t.Untrusted {
 		s = textsafe.Wrap("tool:"+t.Name, s)

@@ -9,6 +9,7 @@ import (
 	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/module"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
 )
 
 // The transcript is what the owner was shown, on any channel: their messages, the replies
@@ -26,6 +27,7 @@ var transcriptMigrations = []string{
 // record adds a line to the transcript. A failure is logged, never fatal: the turn itself
 // already happened.
 func (d *Daemon) record(ctx context.Context, who, text string) {
+	text = textsafe.Display(text)
 	if _, err := d.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO transcript(at, who, text) VALUES(?, ?, ?)`, store.Millis(time.Now()), who, text); err != nil {
 		d.log.Error("daemon: transcript", "error", err)
 	}
@@ -33,6 +35,7 @@ func (d *Daemon) record(ctx context.Context, who, text string) {
 
 // announce says something to the owner unprompted, on every channel.
 func (d *Daemon) announce(ctx context.Context, kind, text string) error {
+	text = textsafe.Display(text)
 	d.record(ctx, "daemon", text)
 	return d.hub.Send(ctx, kind, text)
 }

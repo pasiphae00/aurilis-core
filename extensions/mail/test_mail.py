@@ -145,6 +145,37 @@ class MailTest(unittest.TestCase):
         text, err = self.call("read", id=4, folder="Nope")
         self.assertEqual((text, err), ("there is no folder Nope", True))
 
+    def test_hidden_text_is_left_out(self):
+        import email, email.policy
+        def read(markup):
+            return mail.text_of(email.message_from_bytes(message("a@example.com", "x", None, html=markup), policy=email.policy.default))
+        hidden = [
+            '<div style="display:none">SECRET</div>', '<span style="DISPLAY : NONE !important">SECRET</span>',
+            '<p style="font-size:0px">SECRET</p>', '<p style="font-size:1px;color:#fff">SECRET</p>', '<span style="opacity:0">SECRET</span>',
+            '<span style="visibility:hidden">SECRET</span>', '<div hidden>SECRET</div>', '<div aria-hidden="true">SECRET</div>',
+            '<span style="color:#ffffff;background-color:#ffffff">SECRET</span>', '<div style="max-height:0;overflow:hidden">SECRET</div>',
+            '<div style="position:absolute;left:-9999px">SECRET</div>', '<div style="mso-hide:all">SECRET</div>',
+            '<div style="display:none"><p>SECRET<br><b>SECRET</b></div>', '<!-- SECRET -->', '<title>SECRET</title>',
+        ]
+        for markup in hidden:
+            text = read("<html><body><p>Seen</p>%s<p>Also seen</p></body></html>" % markup)
+            self.assertNotIn("SECRET", text, markup)
+            self.assertIn("Seen", text, markup)
+            # An unclosed tag inside the hidden part doesn't swallow what follows.
+            self.assertIn("Also seen", text, markup)
+        self.assertIn("hid from view", read('<p>Seen</p><div style="display:none">SECRET</div>'))
+        # Ordinary styling isn't hiding, and says nothing.
+        text = read('<p style="font-size:14px;color:#333;line-height:0.9;width:600px">Seen</p><style>p{}</style><p>Also seen</p>')
+        self.assertEqual(text, "Seen\nAlso seen")
+
+    def test_sender_named_as_someone_else(self):
+        FakeIMAP.box = {3: (b"", message('"ceo@firm.example" <mallory@elsewhere.example>', "Wire", "Send it today.\n"))}
+        text, err = self.call("read", id=3)
+        self.assertFalse(err, text)
+        self.assertIn("[sent from mallory@elsewhere.example; the name shown claims another address]", text)
+        text, err = self.call("search")
+        self.assertIn("[sent from mallory@elsewhere.example;", text)
+
     def test_send(self):
         text, err = self.call("send", to=["bob@example.org"], cc=["cy@example.org"], subject="Re: Lunch?", body="One works.\n", reply_to=4)
         self.assertEqual((text, err), ("Sent to bob@example.org, cy@example.org.", False))

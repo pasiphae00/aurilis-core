@@ -34,7 +34,9 @@ The owner decided to install the extension. That is the only thing it is trusted
    `never`. The configuration is refused.
 9. A tool's description is the extension's words in the model's prompt. It is cut to a
    fixed length, neutralised like any untrusted text, and labelled with the extension's
-   name.
+   name. The descriptions and titles inside its input schema are the same and are treated
+   the same; nothing in a schema keeps a hidden character, and a schema nested too deeply
+   is refused.
 10. The approval request for an extension tool is the stored input, one field to a line,
     printed by the daemon. The extension contributes no words to it (RFC 0004).
 11. Text written by an extension MUST NOT appear in the log above debug level, or in the

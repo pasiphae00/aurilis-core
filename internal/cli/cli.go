@@ -19,6 +19,7 @@ import (
 	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/config"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/web"
 )
 
@@ -124,8 +125,21 @@ func parse(args []string, env func(string) string) (command, error) {
 	return c, nil
 }
 
+// plain writes text with control characters taken out, so an escape sequence in a reply,
+// a note or an error can't move the cursor, change the title or rewrite the screen.
+type plain struct{ w io.Writer }
+
+func (p plain) Write(b []byte) (int, error) {
+	if _, err := io.WriteString(p.w, textsafe.Display(string(b))); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
 // Run is the whole command: it returns the exit status.
 func Run(args []string, env func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// Replies can repeat text from anywhere. None of it reaches the terminal as a command.
+	stdout, stderr = plain{stdout}, plain{stderr}
 	c, err := parse(args, env)
 	if err != nil {
 		fmt.Fprintf(stderr, "aurilis: %v\n\n%s", err, Usage)

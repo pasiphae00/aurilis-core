@@ -58,9 +58,16 @@ Each of these is an extension unless it turns out to need the engine's tables.
 
 ## Engine
 
-- **What else lasts.** Saving a note asks once outside text is in the conversation
-  (RFC 0003). Reminders and mode changes don't: a reminder's text comes back to the owner
-  and into the conversation later. Decide whether they should.
+- **Reading, then fetching.** The largest open hole in the handling of outside text
+  (RFC 0003, "Not built"): after the conversation has read private data and a stranger's
+  text, the provider's web fetch is still offered, and a fetch can carry what was read to
+  someone else's server. Decide between withholding fetch in such a conversation, asking
+  the owner for each address, and allowing only addresses the owner typed.
+- **Two versions of one message.** Mail with a plain part and an HTML part that differ:
+  read both and say when they disagree.
+- **Hostile-text tests against a live model.** The tests prove the wrapper can't be closed
+  and the marks are set. Whether a model obeys text inside a wrapper is a measurement: a
+  fixed set of attack messages run against the configured model, with the rate reported.
 
 - Streaming replies, so a long answer appears as it is written.
 - Usage shown as cost, not only tokens.

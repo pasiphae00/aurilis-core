@@ -119,26 +119,68 @@ def quoted(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+UNSEEN = {"script", "style", "head", "title", "template", "noscript", "object", "svg", "math"}
+# Styles that keep text off the screen. A message can say one thing to the person who
+# opens it and another to a program that reads its markup; this is how.
+HIDING = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$|!)|"
+    r"font-size\s*:\s*0*[01](?:\.\d+)?\s*(?:px|pt|em|rem|%)?\s*(?:;|$|!)|(?:max-)?(?:height|width)\s*:\s*0+(?:px|pt|em|%)?\s*(?:;|$|!)|"
+    r"mso-hide\s*:\s*all|text-indent\s*:\s*-\d{3,}|(?:left|top)\s*:\s*-\d{3,}|clip\s*:\s*rect\(\s*0",
+    re.I,
+)
+
+
+def same_colour(style):
+    """Text set in its own background's colour."""
+    found = dict((k.lower(), v.strip().lower()) for k, v in re.findall(r"(?:^|;)\s*(color|background(?:-color)?)\s*:\s*([^;]+)", style, re.I))
+    back = found.get("background-color") or found.get("background")
+    return bool(back) and found.get("color") == back
+
+
 class Stripper(html.parser.HTMLParser):
-    """The text of an HTML message, for one that has no plain part."""
+    """The text of an HTML message as a person opening it would see it: what the markup
+    hides is left out, and the reader is told that some was."""
 
     def __init__(self):
         super().__init__()
-        self.parts, self.skip = [], 0
+        self.parts, self.open, self.hidden, self.left_out = [], [], 0, False
+
+    def unseen(self, tag, attrs):
+        if tag in UNSEEN:
+            return True
+        attrs = dict((k, v or "") for k, v in attrs)
+        if "hidden" in attrs or attrs.get("aria-hidden", "").strip().lower() == "true":
+            return True
+        style = attrs.get("style", "")
+        return bool(HIDING.search(style)) or same_colour(style)
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style", "head"):
-            self.skip += 1
-        elif tag in ("br", "p", "div", "tr", "li"):
+        hide = self.unseen(tag, attrs)
+        if tag in VOID:
+            if tag == "br" and not self.hidden:
+                self.parts.append("\n")
+            return
+        self.open.append((tag, hide))
+        if hide:
+            self.hidden += 1
+        elif tag in ("p", "div", "tr", "li") and not self.hidden:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style", "head") and self.skip:
-            self.skip -= 1
+        # Close back to the nearest open tag of this name, so one that was never closed
+        # doesn't keep the rest of the message hidden.
+        for i in range(len(self.open) - 1, -1, -1):
+            if self.open[i][0] == tag:
+                self.hidden -= sum(1 for _, hide in self.open[i:] if hide)
+                del self.open[i:]
+                return
 
     def handle_data(self, data):
-        if not self.skip:
+        if not self.hidden:
             self.parts.append(data)
+        elif data.strip() and not any(tag in UNSEEN for tag, _ in self.open):
+            self.left_out = True
 
 
 def text_of(msg):
@@ -149,14 +191,30 @@ def text_of(msg):
         content = part.get_content()
     except (LookupError, UnicodeError):
         content = part.get_payload(decode=True).decode("utf-8", "replace")
+    note = ""
     if part.get_content_subtype() == "html":
         s = Stripper()
         s.feed(content)
+        s.close()
         content = "".join(s.parts)
+        if s.left_out:
+            note = "\n[this message holds text its sender hid from view; it was left out]"
     content = re.sub(r"\n\s*\n\s*", "\n\n", content.replace("\r", "")).strip()
     if len(content) > MAX_BODY:
         content = content[:MAX_BODY] + "\n[the rest of this message was left out: it is long]"
-    return content
+    return content + note
+
+
+def sender(msg):
+    """The From line, with the address it really came from made plain. The name beside an
+    address is whatever the sender typed, and a name that is itself an address ("ceo@firm.com"
+    <someone@elsewhere.net>) is the oldest trick there is."""
+    raw = one_line(header(msg, "From"))
+    name, address = email.utils.parseaddr(raw)
+    claimed = re.findall(r"[^\s<>()\"',;]+@[^\s<>()\"',;]+", name)
+    if address and any(c.lower() != address.lower() for c in claimed):
+        return "%s [sent from %s; the name shown claims another address]" % (raw, address)
+    return raw
 
 
 class Mail:
@@ -236,7 +294,7 @@ class Mail:
                 flags = re.search(rb"FLAGS \(([^)]*)\)", meta)
                 unread = "" if flags and b"\\Seen" in flags.group(1) else " | unread"
                 found[int(uid.group(1))] = "id %s | %s%s | From: %s | Subject: %s" % (
-                    uid.group(1).decode(), day(msg), unread, one_line(header(msg, "From")), one_line(header(msg, "Subject")) or "(none)",
+                    uid.group(1).decode(), day(msg), unread, sender(msg), one_line(header(msg, "Subject")) or "(none)",
                 )
             lines = [found[i] for i in ids if i in found]
             if total > len(lines):
@@ -258,7 +316,7 @@ class Mail:
             msg = self.fetch(conn, args.get("id") or 0)
         finally:
             close(conn)
-        lines = ["%s: %s" % (h, one_line(header(msg, h))) for h in ("From", "To", "Cc", "Date", "Subject") if msg.get(h)]
+        lines = ["%s: %s" % (h, sender(msg) if h == "From" else one_line(header(msg, h))) for h in ("From", "To", "Cc", "Date", "Subject") if msg.get(h)]
         names = [one_line(p.get_filename()) for p in msg.iter_attachments() if p.get_filename()]
         if names:
             lines.append("Attachments (not read): " + ", ".join(names))

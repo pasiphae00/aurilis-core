@@ -31,6 +31,7 @@ import (
 	"github.com/pasiphae00/pasiphae-aurilis/internal/secret"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/session"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
+	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/usage"
 	"github.com/pasiphae00/pasiphae-aurilis/internal/web"
@@ -119,7 +120,9 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 		if err := d.announce(ctx, "reminder", text); err != nil {
 			return err
 		}
-		d.agent.Note(ctx, "A reminder came due and was sent to the owner: "+text)
+		// The model wrote the text earlier, perhaps after reading a stranger's: it comes
+		// back as data, not as the daemon's own words.
+		d.agent.Note(ctx, "A reminder came due and was sent to the owner:\n"+textsafe.Wrap("reminder", text))
 		return nil
 	}})
 	if err != nil {
