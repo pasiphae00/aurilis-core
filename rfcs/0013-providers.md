@@ -51,9 +51,9 @@ matching a schema, and caching of the conversation's prefix.
 6. Each kind declares what it can do. Configuration that asks a provider for something
    it can't do (a mode with `speed = "fast"`, an advisor) is an error from
    `aurilisd check`. It MUST NOT be dropped silently.
-7. Hosted web tools are offered only on a provider that has them. Without them the
-   assistant has no look at the world unless an extension gives one, the fact guard has
-   no live lookup to count (RFC 0003, rule 13), and `aurilis status` MUST say so.
+7. Hosted web tools are offered only on a provider that has them, and only if the owner
+   switches them on. The assistant's own search and fetch (RFC 0014) are what the fact
+   guard counts on, and they work on every provider.
 8. A guard needs a reply as JSON. A provider that can't promise a schema is asked in the
    prompt and the reply is parsed strictly; a reply that doesn't parse is "can't answer"
    (RFC 0003, rules 9 and 15), never a guess.
@@ -162,11 +162,26 @@ All of it. The order that keeps each step useful on its own:
 5. Fallbacks.
 6. The measurement of rule 15, prices, and the step up of "Choosing on its own".
 
+## Who picks
+
+Choosing a model is a core feature and there is more than one good answer to who does
+it, so the answer is a setting and not a design:
+
+- **The owner picks.** A tier or a role names a model. This is the default.
+- **A router picks.** A provider may itself be a routing service; its "model" is then a
+  name such as `router/auto` and the service chooses behind it. To the daemon it is one
+  more model. Usage records the model the service reports it used.
+- **The daemon picks**, under rules 24 to 26.
+
+29. Nothing outside `route` and configuration MAY know which of these is in force. A
+    caller names a role and gets a reply; adding a fourth way to pick MUST NOT touch a
+    caller.
+30. Adding a model of an existing kind is configuration alone, with no release.
+
 ## Open
 
-- Whether three tiers are the right number, or whether roles alone are enough.
 - Whether an advisor should become an engine tool (ask a larger tier mid-turn) so it
   works on any provider, instead of a feature of one.
-- Web search and fetch as an extension, so the look at the world doesn't depend on the
-  provider, and so "reading, then fetching" (RFC 0003, "Not built") is decided in one
-  place.
+
+Settled: three tiers. The assistant's look at the world is its own, on every provider
+(RFC 0014).

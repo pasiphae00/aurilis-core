@@ -90,6 +90,11 @@ Each of these is an extension unless it turns out to need the engine's tables.
   and the marks are set. Whether a model obeys text inside a wrapper is a measurement: a
   fixed set of attack messages run against the configured model, with the rate reported.
 
+- **Its own look at the world** (RFC 0014, draft). Search, fetch and a rendered page,
+  run by the daemon instead of by the model provider, so that a fact that changes is
+  checked the same way on any model, and so that "reading, then fetching" below is
+  decided in the daemon's own code. High priority: an assistant that recommends a shop
+  that closed months ago is worse than one that says it doesn't know.
 - **More than one model provider** (RFC 0013, draft). Everything runs on one provider
   today, so its outage, rate limit or spending limit is the assistant's silence.
 - **The state of things, said fresh.** The model trusts what the conversation said an
