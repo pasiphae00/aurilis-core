@@ -23,6 +23,18 @@ iCloud, Fastmail) that is an "app password" made in the account's security setti
 
 `send` is left out on purpose: a tool the configuration doesn't mention always asks first.
 
+Proton Mail has no IMAP of its own: Proton Mail Bridge, a program from Proton for macOS,
+Linux and Windows, offers it on this machine. `--proton-bridge` is its usual addresses:
+
+    command = ["/usr/bin/python3", "/path/to/mail.py", "--proton-bridge",
+               "--tls-cert", "/path/to/cert.pem", "--user", "you@proton.me"]
+
+The password is the one Bridge shows for the mailbox, not the Proton account's. Bridge
+makes its own certificate, which no authority vouches for, so `--tls-cert` names the copy
+exported from Bridge's settings and only a server holding that certificate is trusted. It
+is not skipped for a local address: any program on the machine can listen on Bridge's
+port, and the sign-in would hand it the password.
+
 The password is read from the file the daemon hands over, each time it is needed. It is
 never printed, and it is the only thing here that is secret.
 """
@@ -98,6 +110,10 @@ class Refused(Exception):
 
 
 ADDRESS = re.compile(r"^[^@\s<>,;\"']+@[^@\s<>,;\"']+\.[^@\s<>,;\"']+$")
+
+
+# Where Proton Mail Bridge listens unless its settings were changed.
+BRIDGE_IMAP, BRIDGE_SMTP = "127.0.0.1:1143", "127.0.0.1:1025"
 
 
 def host_port(value, default):
@@ -221,6 +237,7 @@ class Mail:
     def __init__(self, opts):
         self.imap = host_port(opts.imap, 993)
         self.smtp = host_port(opts.smtp, 465)
+        self.cert = opts.tls_cert
         self.user = opts.user
         self.sender = opts.sender or opts.user
         self.name = opts.name
@@ -237,11 +254,32 @@ class Mail:
                 "and the extension is given it with `secrets = [\"%s\"]` in the configuration" % (self.secret, self.secret)
             )
 
+    def tls(self):
+        """How a server is trusted: by the usual authorities, or, with --tls-cert, only if it
+        holds that one certificate. The name isn't checked then: the certificate is the
+        identity, and one a program made for itself often names nothing useful."""
+        if not self.cert:
+            return ssl.create_default_context()
+        try:
+            context = ssl.create_default_context(cafile=self.cert)
+        except (OSError, ssl.SSLError):
+            raise Refused("the certificate named by --tls-cert can't be read as a PEM file")
+        context.check_hostname = False
+        return context
+
     def mailbox(self, folder):
         """An IMAP connection with folder open, read-only."""
         password = self.password()
-        conn = imaplib.IMAP4_SSL(self.imap[0], self.imap[1], ssl_context=ssl.create_default_context(), timeout=TIMEOUT)
+        host, port = self.imap
+        # As for SMTP below: the port for TLS from the first byte, or STARTTLS on any other.
+        # Either way nothing is sent before the connection is encrypted.
+        if port == 993:
+            conn = imaplib.IMAP4_SSL(host, port, ssl_context=self.tls(), timeout=TIMEOUT)
+        else:
+            conn = imaplib.IMAP4(host, port, timeout=TIMEOUT)
         try:
+            if port != 993:
+                conn.starttls(ssl_context=self.tls())
             conn.login(self.user, password)
             status, _ = conn.select(quoted(folder or "INBOX"), readonly=True)
             if status != "OK":
@@ -352,7 +390,7 @@ class Mail:
                 msg["References"] = (one_line(original.get("References")) + " " + their_id).strip()
         msg.set_content(body)
         host, port = self.smtp
-        context = ssl.create_default_context()
+        context = self.tls()
         if port == 465:
             server = smtplib.SMTP_SSL(host, port, context=context, timeout=TIMEOUT)
         else:
@@ -471,13 +509,22 @@ def serve(mail, lines, out):
 
 def options(argv):
     p = argparse.ArgumentParser(description="Mail for Aurilis, over IMAP and SMTP.")
-    p.add_argument("--imap", required=True, help="the IMAP server, HOST or HOST:PORT (TLS; default port 993)")
-    p.add_argument("--smtp", required=True, help="the SMTP server, HOST or HOST:PORT (465 for TLS, 587 for STARTTLS; default 465)")
+    p.add_argument("--imap", help="the IMAP server, HOST or HOST:PORT (993 for TLS, any other for STARTTLS; default 993)")
+    p.add_argument("--smtp", help="the SMTP server, HOST or HOST:PORT (465 for TLS, any other for STARTTLS; default 465)")
+    p.add_argument("--proton-bridge", action="store_true", help="Proton Mail Bridge on this machine: 127.0.0.1:1143 and 127.0.0.1:1025. Needs --tls-cert")
+    p.add_argument("--tls-cert", help="trust only a server holding this certificate (a PEM file), for one no authority vouches for")
     p.add_argument("--user", required=True, help="the name to sign in with, usually the address")
     p.add_argument("--from", dest="sender", help="the address mail is sent from; default: --user")
     p.add_argument("--name", help="the name shown beside that address")
     p.add_argument("--secret", default="mail_password", help="the saved credential that holds the password")
-    return p.parse_args(argv)
+    opts = p.parse_args(argv)
+    if opts.proton_bridge:
+        if not opts.tls_cert:
+            p.error("--proton-bridge needs --tls-cert: the certificate exported from Bridge's settings")
+        opts.imap, opts.smtp = opts.imap or BRIDGE_IMAP, opts.smtp or BRIDGE_SMTP
+    if not opts.imap or not opts.smtp:
+        p.error("name the servers with --imap and --smtp, or use --proton-bridge")
+    return opts
 
 
 if __name__ == "__main__":

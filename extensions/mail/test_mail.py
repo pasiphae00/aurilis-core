@@ -10,6 +10,20 @@ from email.message import EmailMessage
 import mail
 
 PASSWORD = "app-password-123"
+imaplib_error = mail.imaplib.IMAP4.error  # kept: the tests replace IMAP4 itself
+
+# A certificate a program made for itself, as Proton Mail Bridge does. It protects nothing.
+CERT = """-----BEGIN CERTIFICATE-----
+MIIBXjCCAQSgAwIBAgIUKIxvb+JrvKCdqEEtDoQct2ETWoEwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJMTI3LjAuMC4xMCAXDTI2MTIxNjIxMDkxNFoYDzIxMjYxMTIy
+MjEwOTE0WjAUMRIwEAYDVQQDDAkxMjcuMC4wLjEwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAARDQNaxCCwsQ5JLoU5Hvyau0pEegIro79rqrktbDb9M8mfjuciAW3FM
+wl6jZFt0xf8rHGmCXZyQ89NGkVMTbQNFozIwMDAdBgNVHQ4EFgQUgTUxafxqLlVm
+IihIYrqrc9ILfFAwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiEA
+86gPY+KgHSz5JEyiSfZZItzQBTv1blrhy6O2pdOob04CIEEa9aR62//jdVb7dlFG
+G8XFx+mzsg+hszSXzSMWxRS0
+-----END CERTIFICATE-----
+"""
 
 
 def message(sender, subject, body, html=None, attach=None, message_id=None):
@@ -37,6 +51,9 @@ class FakeIMAP:
     def __init__(self, host, port, ssl_context=None, timeout=None):
         self.literal = None
         FakeIMAP.log.append(("connect", host, port))
+
+    def starttls(self, ssl_context=None):
+        FakeIMAP.log.append(("starttls", ssl_context.check_hostname, ssl_context.verify_mode == mail.ssl.CERT_REQUIRED))
 
     def login(self, user, password):
         if password != PASSWORD:
@@ -78,6 +95,9 @@ class FakeSMTP:
     def __init__(self, host, port, context=None, timeout=None):
         self.where = (host, port)
 
+    def starttls(self, context=None):
+        FakeSMTP.sent.append(("starttls", context.check_hostname))
+
     def login(self, user, password):
         if password != PASSWORD:
             raise mail.smtplib.SMTPAuthenticationError(535, b"bad password " + password.encode())
@@ -97,6 +117,8 @@ class MailTest(unittest.TestCase):
         with open(os.path.join(self.dir.name, "mail_password"), "w") as f:
             f.write(PASSWORD)
         mail.imaplib.IMAP4_SSL, mail.smtplib.SMTP_SSL = FakeIMAP, FakeSMTP
+        mail.imaplib.IMAP4, mail.smtplib.SMTP = FakeIMAP, FakeSMTP
+        FakeIMAP.error = imaplib_error
         FakeIMAP.log, FakeSMTP.sent = [], []
         FakeIMAP.box = {
             4: (b"\\Seen", message("Ann <ann@example.com>", "Lunch?", "Thursday at one?\n", message_id="<a1@example.com>")),
@@ -185,6 +207,32 @@ class MailTest(unittest.TestCase):
         self.assertEqual((msg["In-Reply-To"], msg["References"]), ("<a1@example.com>", "<a1@example.com>"))
         self.assertEqual(msg.get_content(), "One works.\n")
         self.assertTrue(msg["Message-ID"].endswith("@example.com>"))
+
+    def test_proton_bridge(self):
+        cert = os.path.join(self.dir.name, "cert.pem")
+        with open(cert, "w") as f:
+            f.write(CERT)
+        self.mail = mail.Mail(mail.options(["--proton-bridge", "--tls-cert", cert, "--user", "you@proton.me"]))
+        text, err = self.call("search")
+        self.assertFalse(err, text)
+        # Encrypted before the sign-in, trusting that one certificate and not its name.
+        self.assertEqual(FakeIMAP.log[:3], [("connect", "127.0.0.1", 1143), ("starttls", False, True), ("login", "you@proton.me")])
+        text, err = self.call("send", to=["bob@example.org"], subject="Hi", body="Hello.\n")
+        self.assertFalse(err, text)
+        self.assertEqual(FakeSMTP.sent[0], ("starttls", False))
+        self.assertEqual(FakeSMTP.sent[1][0], ("127.0.0.1", 1025))
+
+    def test_a_certificate_no_authority_vouches_for_is_never_waved_through(self):
+        with self.assertRaises(SystemExit):
+            mail.options(["--proton-bridge", "--user", "you@proton.me"])
+        with self.assertRaises(SystemExit):
+            mail.options(["--user", "you@example.com"])
+        self.mail = mail.Mail(mail.options(["--proton-bridge", "--tls-cert", os.path.join(self.dir.name, "none.pem"), "--user", "you@proton.me"]))
+        text, err = self.call("search")
+        self.assertTrue(err)
+        self.assertIn("--tls-cert", text)
+        self.assertEqual(FakeIMAP.log[-1], ("logout",))  # and no sign-in was tried
+        self.assertNotIn(("login", "you@proton.me"), FakeIMAP.log)
 
     def test_send_refuses(self):
         for args, want in [

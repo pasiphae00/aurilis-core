@@ -69,6 +69,10 @@ machine from an extension's *code*. Installing one is trusting its author with t
 other: it has no access the protocol doesn't give it, and its `send` asks before every
 message because the configuration leaves it strict.
 
+It reaches Proton Mail through Proton Mail Bridge on the same machine (`--proton-bridge`).
+Bridge's certificate is one it made for itself, so the extension is given a copy and trusts
+only a server that holds it; a local address is not a reason to skip that.
+
 ## Not built
 
 - `when_outside` as an approval rule for an extension's tool. An extension that keeps

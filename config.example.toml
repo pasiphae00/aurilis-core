@@ -85,6 +85,12 @@ show_codes = true         # false: approval codes are never shown on the socket
 #              "--user", "you@example.com", "--name", "Your Name"]
 #   secrets = ["mail_password"]
 #
+# Proton Mail, through Proton Mail Bridge running on this machine: the same, with
+#   command = ["/usr/bin/python3", "/usr/local/lib/aurilis/mail.py", "--proton-bridge",
+#              "--tls-cert", "/path/to/cert.pem", "--user", "you@proton.me"]
+# The password to save is the one Bridge shows for the mailbox. cert.pem is exported from
+# Bridge's settings (Advanced settings, Export TLS certificates).
+#
 #   [extensions.mail.tools.search]   # looking needs no approval. What it returns is still
 #   acts = false                     # private, so once mail has been read, tools that
 #   approval = "never"               # publish ask first.
