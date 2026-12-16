@@ -47,12 +47,35 @@ Each of these is an extension unless it turns out to need the engine's tables.
   and tested against stand-ins for the servers. **It has not been run against a real
   mailbox.** Still to do: drafts, attachments, folders other than by name, marking as
   read, and a copy in Sent for providers that don't keep one.
-- Calendar.
-- Scheduled tasks, starting with a morning brief (`agent.Task` exists; nothing schedules
-  one yet).
-- A channel on the owner's phone (Signal or iMessage), so an approval can be answered from
-  anywhere. Each is a channel that feeds `agent.Receive` and reads the outbox;
-  `show_codes` semantics per channel.
+- **Mail, further.** Triage: each new message sorted by a small model (RFC 0013), the
+  important ones raised as an alert, the rest kept for the brief. Follow-ups: a list of
+  replies the owner owes and replies they are waiting for, rebuilt from the inbox and the
+  sent mail, where an item closes by itself when the thread moves on. Cleanup by archiving
+  only, with an undo for the batch; there is no delete.
+- **Calendar.** Read and write. An invitation that arrives by mail is shown with its
+  conflicts and can be copied to the calendar without attendees, so nothing goes back to
+  the organiser.
+- **Scheduled tasks** (`agent.Task` exists; nothing schedules one yet): on a schedule,
+  woken by mail from a sender, or only within set hours. Each run is its own session and
+  says nothing unless there is news. Triage, follow-ups and watches all need an extension
+  to be able to start a turn (RFC 0011, "Not built"); that comes first.
+- **The daily brief.** The answer to "what needs me today": open approvals, mail that
+  needs an action, follow-ups, the day's calendar, reminders, alerts, and what yesterday
+  cost. The first scheduled task.
+- **Alerts with levels.** Info is kept for the brief. Notify is said once and held during
+  the owner's quiet hours. Urgent is said at once and repeated until acknowledged, from
+  any surface. Today the outbox has one level.
+- **The owner's phone.** The web pages as an installable app with push notifications,
+  where an approval is a tap signed by the device's key instead of a code typed into a
+  chat. It needs a client to have an identity (RFC 0007, "Not built"). A messaging
+  channel (Signal, iMessage) is then an optional adapter that feeds `agent.Receive` and
+  reads the outbox, with `show_codes` per channel.
+- **Voice.** A spoken message transcribed on the owner's machine. A transcript the
+  recogniser was unsure of is marked, shown as such, and never acted on; it does not
+  count as something the owner typed.
+- **Documents.** Writing longer than a note: kept in the store with every version, shown
+  and edited through the surfaces, exported to files by an extension. A reply too long
+  for a chat becomes one, with a two-line summary in the conversation.
 
 ## Engine
 
@@ -67,14 +90,50 @@ Each of these is an extension unless it turns out to need the engine's tables.
   and the marks are set. Whether a model obeys text inside a wrapper is a measurement: a
   fixed set of attack messages run against the configured model, with the rate reported.
 
+- **More than one model provider** (RFC 0013, draft). Everything runs on one provider
+  today, so its outage, rate limit or spending limit is the assistant's silence.
+- **The state of things, said fresh.** The model trusts what the conversation said an
+  hour ago over what is true now. The time already rides on each owner message
+  (RFC 0001); a short block built by code should ride with it: open approvals, what is
+  due next, what was replaced or cancelled. Nothing about state then depends on the
+  transcript.
+- **Where a fact came from.** A value taken out of outside text (a booking, a credit, an
+  amount) is unverified until the owner confirms it, is shown as unverified, and is never
+  the basis of an action. Each kind has a check in code for its shape, so a flight number
+  can't be filed as a voucher code. This is the structured side of the owner's profile
+  and of records from extensions, above.
+- **Things that depend on other things.** A reminder or a calendar entry made for a
+  booking should name it, so that when the booking is replaced or cancelled, code cancels
+  or moves what hung from it and says so, instead of a reminder firing for a trip that
+  isn't happening.
+- **Asked for directly.** An approval rule beside `when_outside`: a tool runs without
+  asking when the owner's own typed message asked for it and what it does stays with the
+  owner (an entry on their own calendar, nobody invited), and asks when the request came
+  from mail, an event or a task.
+- **What follows an approval.** When approving one action makes another obvious (book the
+  new one, cancel the old), the second belongs in the same batch, shown to the owner and
+  run by code when the first succeeds. It should not depend on the model remembering.
+- **A spending limit.** Usage shown as cost, a daily alert and a monthly limit. Near the
+  limit, background work stops first and the owner's own conversation last, and the owner
+  is told which.
+- **What left the machine.** The daemon knows the purpose of every model call and which
+  tools' results were in it. `aurilis` should be able to say, per day and per provider,
+  what kinds of the owner's data were sent, exactly, instead of the assistant guessing.
+- **How times are written** is the owner's configuration, applied by code to everything
+  the daemon says, so no reply carries a bare or ambiguous time.
 - Streaming replies, so a long answer appears as it is written.
-- Usage shown as cost, not only tokens.
 - Direct tests for `guard`, `tool`, `control` and `sched`, which are covered only through
   the packages that use them.
 
 ## From the prototype, not planned
 
 Things the earlier system did that are not assumed to belong here. Any of them can be
-built on the engine; none shapes it. Travel, money and alerts; fleet health; the assistant
-proposing changes to its own code; published pages; a signed device API for native apps
-off the machine (RFC 0007, "Future"); a hosting front door (RFC 0010, "Not built").
+built on the engine; none shapes it. Travel and money; fleet health; published pages; a
+signed device API for native apps off the machine (RFC 0007, "Future"); a hosting front
+door (RFC 0010, "Not built").
+
+The assistant changing its own code is not planned in that form. An assistant that
+rewrites and restarts the program it runs in races with itself, and its guards are in
+that program. If it is wanted, the shape is an extension the assistant drafts: a separate
+program, trusted only as far as the owner's configuration says (RFC 0011), which can't
+touch the engine.
