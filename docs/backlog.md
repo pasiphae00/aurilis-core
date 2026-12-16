@@ -56,8 +56,8 @@ Each of these is an extension unless it turns out to need the engine's tables.
 - **Mail, further.** Triage: each new message sorted by a small model (RFC 0013), the
   important ones raised as an alert, the rest kept for the brief. Follow-ups: a list of
   replies the owner owes and replies they are waiting for, rebuilt from the inbox and the
-  sent mail, where an item closes by itself when the thread moves on. Cleanup by archiving
-  only, with an undo for the batch; there is no delete.
+  sent mail, where an item closes by itself when the thread moves on. Cleanup by moving to
+  the archive or the trash, with an undo for the batch; nothing is deleted for good.
 - **Calendar.** Read and write. An invitation that arrives by mail is shown with its
   conflicts and can be copied to the calendar without attendees, so nothing goes back to
   the organiser.

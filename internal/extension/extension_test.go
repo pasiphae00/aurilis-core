@@ -245,7 +245,7 @@ func TestMailExtension(t *testing.T) {
 		Dir:     home, Timeout: 10 * time.Second,
 		Tools: map[string]Trust{"search": {Private: true}, "read": {Private: true}},
 	})
-	if len(tools) != 3 {
+	if len(tools) != 4 {
 		t.Fatalf("tools = %v", tools)
 	}
 	if s := tools["mail_search"]; s.Acts || !s.Private || s.Approval != tool.Never || !s.Untrusted {
@@ -253,6 +253,10 @@ func TestMailExtension(t *testing.T) {
 	}
 	if s := tools["mail_send"]; !s.Acts || s.Approval != tool.Always {
 		t.Errorf("send = %+v", s)
+	}
+	// Moving mail isn't mentioned in the configuration either, so it asks every time.
+	if s := tools["mail_move"]; !s.Acts || s.Approval != tool.Always {
+		t.Errorf("move = %+v", s)
 	}
 	// With no password saved it says what to do, and reaches for no server.
 	in, _ := json.Marshal(map[string]any{"to": []string{"bob@example.org"}, "subject": "s", "body": "b"})
