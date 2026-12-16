@@ -12,7 +12,8 @@ owner, then the surfaces.
 - **A live model call** has been made from this tree: a reply, a tool call, an approved
   batch, the provider's web search, both guards and a reminder. Not yet seen live: a
   guard refusing or sending a reply back, a session rolling over, a non-default mode.
-- **The mail extension** against a real IMAP and SMTP server.
+- **The mail extension** has searched, read and sent on a real mailbox, through Proton
+  Mail Bridge. Not yet run against a provider's own IMAP and SMTP servers.
 - **The Mac app** builds and its client is checked against a live daemon; the panel itself
   has not been looked at on screen.
 
@@ -45,8 +46,7 @@ owner, then the surfaces.
 Each of these is an extension unless it turns out to need the engine's tables.
 
 - Mail is built (`extensions/mail`: search, read, send with approval, over IMAP and SMTP)
-  and tested against stand-ins for the servers. **It has not been run against a real
-  mailbox.** Still to do: drafts, attachments, folders other than by name, marking as
+  and tested against stand-ins for the servers and on one real mailbox. Still to do: drafts, attachments, folders other than by name, marking as
   read, and a copy in Sent for providers that don't keep one.
 - **Mail, further.** Triage: each new message sorted by a small model (RFC 0013), the
   important ones raised as an alert, the rest kept for the brief. Follow-ups: a list of

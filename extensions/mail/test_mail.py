@@ -46,6 +46,7 @@ class FakeIMAP:
     """Enough of imaplib.IMAP4_SSL: a mailbox of uid -> (flags, bytes)."""
 
     box = {}
+    arrived = {}  # uid -> when the server says it received it, where a test cares
     log = []
 
     def __init__(self, host, port, ssl_context=None, timeout=None):
@@ -69,6 +70,8 @@ class FakeIMAP:
         if command == "SEARCH":
             return "OK", [b" ".join(str(u).encode() for u in sorted(self.box))]
         ids = [int(i) for i in args[0].split(",")]
+        if args[1] == "(INTERNALDATE)":
+            return "OK", [b'%d (UID %d INTERNALDATE "%s")' % (u, u, self.arrived.get(u, "08-Dec-2026 09:30:00 +0000").encode()) for u in ids if u in self.box]
         out = []
         for u in ids:
             if u not in self.box:
@@ -119,7 +122,7 @@ class MailTest(unittest.TestCase):
         mail.imaplib.IMAP4_SSL, mail.smtplib.SMTP_SSL = FakeIMAP, FakeSMTP
         mail.imaplib.IMAP4, mail.smtplib.SMTP = FakeIMAP, FakeSMTP
         FakeIMAP.error = imaplib_error
-        FakeIMAP.log, FakeSMTP.sent = [], []
+        FakeIMAP.log, FakeSMTP.sent, FakeIMAP.arrived = [], [], {}
         FakeIMAP.box = {
             4: (b"\\Seen", message("Ann <ann@example.com>", "Lunch?", "Thursday at one?\n", message_id="<a1@example.com>")),
             7: (b"", message("José <jose@example.com>", "Factura pendiente", None, html="<html><head><style>p{}</style></head><body><p>Hola</p><script>x()</script><p>Total: 40</p></body></html>", attach="factura.pdf")),
@@ -144,6 +147,13 @@ class MailTest(unittest.TestCase):
         self.assertRegex(search[2], r"^\d{1,2}-[A-Z][a-z]{2}-\d{4}$")
         self.assertIn(("select", '"INBOX"', True), FakeIMAP.log)
         self.assertEqual(FakeIMAP.log[-1], ("logout",))
+
+    def test_newest_is_by_date_not_by_number(self):
+        # A server that copied the mailbox in gave the newest message the lowest number.
+        FakeIMAP.arrived = {4: "16-Dec-2026 20:18:55 +0000", 7: "23-Nov-2026 12:03:08 +0000", 9: " 5-Dec-2026 14:24:30 +0000"}
+        text, err = self.call("search", limit=2)
+        self.assertFalse(err, text)
+        self.assertEqual([line.split(" | ")[0] for line in text.split("\n")], ["id 4", "id 9", "(1 more match; narrow the search or raise the limit)"])
 
     def test_search_other_alphabets(self):
         text, err = self.call("search", text="счёт")
@@ -240,7 +250,8 @@ class MailTest(unittest.TestCase):
         path = os.path.join(self.dir.name, "saved.pem")
         out = io.StringIO()
         mail.fetch_cert(mail.options(["--proton-bridge", "--tls-cert", path, "--fetch-cert", "--user", "you@proton.me"]), out)
-        self.assertEqual(mail.ssl.PEM_cert_to_DER_cert(open(path).read()), der)
+        with open(path) as f:
+            self.assertEqual(mail.ssl.PEM_cert_to_DER_cert(f.read()), der)
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         self.assertIn(mail.hashlib.sha256(der).hexdigest(), out.getvalue())
         self.assertNotIn(("login", "you@proton.me"), FakeIMAP.log)  # it signs in to nothing

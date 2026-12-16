@@ -322,7 +322,7 @@ class Mail:
                 raise Refused("the mail server wouldn't run that search")
             ids = [int(i) for i in (data[0] or b"").split()]
             total = len(ids)
-            ids = sorted(ids, reverse=True)[:limit]
+            ids = newest(conn, ids)[:limit]
             if not ids:
                 return "No messages match."
             status, data = conn.uid("FETCH", ",".join(str(i) for i in ids), "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
@@ -438,6 +438,31 @@ def day(msg):
         return email.utils.parsedate_to_datetime(str(msg["Date"])).strftime("%Y-%m-%d %H:%M")
     except Exception:
         return "date unknown"
+
+
+def newest(conn, ids):
+    """ids with the newest message first, by when the server received each.
+
+    The numbers a server gives messages say nothing reliable about their age: one that
+    copies a mailbox in from elsewhere numbers them in the order it copied them. Where the
+    server gives no date for a message, its number decides, as the best guess left."""
+    when = {}
+    for at in range(0, len(ids), 500):
+        status, data = conn.uid("FETCH", ",".join(str(i) for i in ids[at:at + 500]), "(INTERNALDATE)")
+        if status != "OK":
+            continue
+        for item in data or []:
+            meta = item[0] if isinstance(item, tuple) else item
+            if not isinstance(meta, bytes):
+                continue
+            uid, date = re.search(rb"UID (\d+)", meta), re.search(rb'INTERNALDATE "([^"]+)"', meta)
+            if not uid or not date:
+                continue
+            try:
+                when[int(uid.group(1))] = datetime.datetime.strptime(date.group(1).decode().strip(), "%d-%b-%Y %H:%M:%S %z").timestamp()
+            except ValueError:
+                pass
+    return sorted(ids, key=lambda i: (when.get(i, 0), i), reverse=True)
 
 
 def fetched(data):
