@@ -65,10 +65,11 @@ machine from an extension's *code*. Installing one is trusting its author with t
 
 ## Shipped with Aurilis
 
-`extensions/mail` reads a mailbox over IMAP, moves messages to the trash, the archive or
+`extensions/mail` reads a mailbox over IMAP, archives and deletes messages and puts them
 back, and sends over SMTP. It is an extension like any other: it has no access the protocol
 doesn't give it, and its `send` and `move` ask every time because the configuration leaves
-them strict. It never deletes a message for good.
+them strict. It never removes a message for good: "delete" moves it to the archive, or to
+the mail provider's trash if the owner chose that, and the model can't choose.
 
 It reaches Proton Mail through Proton Mail Bridge on the same machine (`--proton-bridge`).
 Bridge's certificate is one it made for itself, so the extension is given a copy and trusts

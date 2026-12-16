@@ -22,8 +22,9 @@ iCloud, Fastmail) that is an "app password" made in the account's security setti
     approval = "never"
 
 `send` and `move` are left out on purpose: a tool the configuration doesn't mention always
-asks first. `move` puts messages in the trash, the archive or back in the inbox. Nothing
-here deletes a message for good.
+asks first. `move` archives messages, puts them back in the inbox, or deletes them. What
+delete means is the owner's choice, `--delete-means archive` (the default) or
+`--delete-means trash`. Nothing here removes a message for good.
 
 Proton Mail has no IMAP of its own: Proton Mail Bridge, a program from Proton for macOS,
 Linux and Windows, offers it on this machine. `--proton-bridge` is its usual addresses:
@@ -115,12 +116,12 @@ TOOLS = [
     },
     {
         "name": "move",
-        "description": "Move messages out of the way or back: to the trash, to the archive, or back to the inbox. Nothing is ever deleted for good; the trash is the mail provider's, which empties it on its own schedule. Returns what was moved and the ids to give to undo it.",
+        "description": "Move messages out of the way or back: archive them, delete them, or put them back in the inbox. Where a deleted message goes is the owner's setting (the archive, or the mail provider's trash); the answer says which. Nothing is ever removed for good. Returns what was moved and the ids to give to undo it.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 100, "description": "The messages' ids, from search."},
-                "to": {"type": "string", "enum": ["trash", "archive", "inbox"], "description": "Where they go."},
+                "to": {"type": "string", "enum": ["archive", "delete", "inbox"], "description": "What to do with them. Use delete when the owner says delete, remove or get rid of."},
                 "folder": {"type": "string", "description": "The folder they are in now. Default INBOX."},
             },
             "required": ["ids", "to"],
@@ -262,6 +263,7 @@ class Mail:
         self.imap = host_port(opts.imap, 993)
         self.smtp = host_port(opts.smtp, 465)
         self.cert = opts.tls_cert
+        self.delete_means = opts.delete_means
         self.user = opts.user
         self.sender = opts.sender or opts.user
         self.name = opts.name
@@ -371,12 +373,14 @@ class Mail:
             raise Refused("give between 1 and %d message ids" % MAX_MOVE)
         ids = sorted({int(i) for i in ids})
         to = args.get("to")
-        if to not in PLACES:
-            raise Refused("`to` is one of: trash, archive, inbox")
+        if to not in ("archive", "delete", "inbox"):
+            raise Refused("`to` is one of: archive, delete, inbox")
+        # What "delete" means is the owner's setting, not the caller's choice.
+        place = self.delete_means if to == "delete" else to
         source = args.get("folder") or "INBOX"
         conn = self.mailbox(source, change=True)
         try:
-            target = "INBOX" if to == "inbox" else special_folder(conn, to)
+            target = "INBOX" if place == "inbox" else special_folder(conn, place)
             if target.lower() == source.lower():
                 raise Refused("those messages are already in %s" % one_line(target))
             # The server's own MOVE does it in one step. Without it a move is a copy and a
@@ -402,8 +406,9 @@ class Mail:
             # Where the server says what the messages are numbered now, undoing is exact.
             _, moved = conn.response("COPYUID")
             new = re.search(rb"\d+ \S+ (\S+)", moved[-1]) if moved and moved[-1] else None
-            out = ["Moved %d to %s:" % (len(present), one_line(target))] + lines
-            back = "inbox" if source.upper() == "INBOX" else next((p for p in ("trash", "archive") if folder_is(conn, p, source)), None)
+            out = ["Moved %d to %s%s:" % (len(present), one_line(target), " (where deleted mail is set to go)" if to == "delete" else "")] + lines
+            # Back where they came from, in the words this tool takes.
+            back = "inbox" if source.upper() == "INBOX" else "archive" if folder_is(conn, "archive", source) else "delete" if folder_is(conn, self.delete_means, source) else None
             if new and back:
                 out.append("To undo: move ids [%s] with folder %s and to %s." % (uid_list(new.group(1).decode()), quoted(target), back))
             elif back:
@@ -655,6 +660,7 @@ def options(argv):
     p.add_argument("--user", required=True, help="the name to sign in with, usually the address")
     p.add_argument("--from", dest="sender", help="the address mail is sent from; default: --user")
     p.add_argument("--name", help="the name shown beside that address")
+    p.add_argument("--delete-means", choices=["archive", "trash"], default="archive", help="where a deleted message goes: the archive (default), or the mail provider's trash, which the provider empties on its own schedule")
     p.add_argument("--secret", default="mail_password", help="the saved credential that holds the password")
     opts = p.parse_args(argv)
     if opts.proton_bridge:

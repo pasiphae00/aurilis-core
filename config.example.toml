@@ -1,125 +1,260 @@
-# Aurilis configuration. Copy to ~/.aurilis/config.toml (or $AURILIS_HOME/config.toml).
-# Every key is optional; what is shown is the default unless a comment says otherwise.
-# An unknown key is an error, so a typo can't silently do nothing.
-# `aurilisd check` reads this file and reports what's wrong.
+# Aurilis configuration: every setting there is, with what it does.
+#
+# Copy to ~/.aurilis/config.toml (or $AURILIS_HOME/config.toml). You need none of it to
+# start: with no file at all the assistant runs on the defaults below.
+#
+#   - A line that isn't commented out shows the default. Deleting it changes nothing.
+#   - A commented-out line is an example, or a setting with no default.
+#   - An unknown key is an error, so a typo can't silently do nothing.
+#   - `aurilisd check` reads the file and says what is wrong with it.
+#
+# No password or key ever goes in this file. The model provider's key comes from the
+# environment or a .env file (see .env.example); everything else is saved with
+# `aurilis secret set NAME` (RFC 0012).
+#
+# A test (internal/config) fails if a setting the daemon reads is missing from this file,
+# or if a default shown here is not the real one.
+
+
+# ---------------------------------------------------------------------------------------
+# The assistant
+# ---------------------------------------------------------------------------------------
 
 [assistant]
-name = "Aurilis"          # what the assistant calls itself
-timezone = "UTC"          # yours, as an IANA name: "America/New_York"
-default_mode = "standard"
+name = "Aurilis"            # what the assistant calls itself
+timezone = "UTC"            # yours, as an IANA name: "America/New_York". Times you are
+                            # told, and times you give it, are in this zone.
+default_mode = "standard"   # which of the [modes] below a conversation normally runs on
 
-# Modes: what the conversation runs on. `aurilis mode NAME` switches.
-# Defining any [modes.*] here replaces the built-in list, so keep `standard`.
+
+# ---------------------------------------------------------------------------------------
+# Modes: which model the conversation runs on (RFC 0002)
+#
+# Switch with `aurilis mode NAME`, or by asking in the chat. Only you can switch: text in
+# an email or a web page can't.
+#
+# Defining any [modes.*] here replaces the whole built-in list, so keep `standard`.
+# ---------------------------------------------------------------------------------------
+
 [modes.standard]
-model = "claude-opus-5-5"
-effort = "medium"
-fallbacks = true          # if the model declines a request, the provider re-serves it on another
+model = "claude-opus-5-5"   # the model's id at the provider
+effort = "medium"           # how hard it thinks: "low", "medium", "high", "xhigh", "max",
+                            # or "" for the model's own default. More costs more.
+fallbacks = true            # if the model declines a request, let the provider answer it
+                            # with another model instead of failing
 
-# Examples, not defaults:
+# The other settings a mode can have, shown in examples. None of these modes exists
+# unless you uncomment it.
+#
 # [modes.smart]
 # model = "claude-fable-5-2"
 # effort = "high"
-# lapse = "4h"            # back to the default after this long
+# lapse = "4h"              # go back to the default mode after this long. A mode that
+#                           # costs more should have one, so a forgotten switch isn't a
+#                           # bill. The default mode can't have a lapse.
 #
 # [modes.fast]
 # model = "claude-opus-5-5"
-# speed = "fast"
+# speed = "fast"            # "standard" (the default) or "fast": quicker output at a
+#                           # higher price. Used only while you are waiting for a reply;
+#                           # background work always runs at standard speed.
 # lapse = "1h"
 #
 # [modes.thrifty]
 # model = "claude-sonnet-5-5"
-# advisor = "claude-opus-5-5"   # a stronger model the main one can consult mid-turn
+# advisor = "claude-opus-5-5"   # a stronger model the main one may consult mid-reply on
+#                               # hard things. Billed at the advisor's rate when used.
 
-[guard.policy]            # checks actions (and some requests) against the law where you are
+
+# ---------------------------------------------------------------------------------------
+# Guards: two checks made by a small model, beside the main one (RFC 0003)
+#
+# A guard that can't answer in time never blocks you: the action or reply goes ahead
+# marked "not checked". `aurilis checks` shows what the guards flagged.
+# ---------------------------------------------------------------------------------------
+
+[guard.policy]              # checks actions, and requests that look risky, against the law
 enabled = true
 model = "claude-haiku-5-5"
-timeout = "15s"
-jurisdiction = ""         # not a default: set yours, e.g. "New York, United States"
+effort = ""                 # as for a mode; "" is the model's own default
+timeout = "15s"             # how long to wait for the check
+jurisdiction = ""           # the law to check against. No default: set yours, e.g.
+                            # "New York, United States". Empty means the check has no
+                            # particular place in mind.
 
-[guard.facts]             # checks replies for unverified claims about the changing world
-enabled = true
+[guard.facts]               # checks a reply for claims about the changing world (is a
+enabled = true              # shop open, a price, who holds a job) that weren't looked up
 model = "claude-haiku-5-5"
+effort = ""
 timeout = "8s"
+# (`jurisdiction` means nothing here; it is the policy guard's.)
+
+
+# ---------------------------------------------------------------------------------------
+# Conversations (RFC 0006)
+#
+# A long conversation costs more on every message, so it starts fresh now and then. The
+# new one opens with your saved notes and a short recap of the old one.
+# ---------------------------------------------------------------------------------------
 
 [session]
-idle = "8h"               # a conversation idle this long starts fresh, with a recap
-max_messages = 400
-rollover_tokens = 400000
+idle = "8h"                 # start fresh after this long with nothing said
+max_messages = 400          # or after this many messages
+rollover_tokens = 400000    # or once the conversation is this large
 
-[web]                     # the provider's hosted web tools
-search = true
-fetch = true
-max_uses = 12             # per model call
+
+# ---------------------------------------------------------------------------------------
+# Looking things up on the web
+#
+# These are the model provider's own search and page fetch. They need no account beyond
+# the model's.
+# ---------------------------------------------------------------------------------------
+
+[web]
+search = true               # let the assistant search the web
+fetch = true                # let it open a page
+max_uses = 12               # at most this many searches and fetches in one model call
+
+
+# ---------------------------------------------------------------------------------------
+# The control socket: how `aurilis`, the Mac app and the web pages reach the daemon
+# (RFC 0007). It is a file on this machine; nothing listens on the network.
+# ---------------------------------------------------------------------------------------
 
 [control]
 # socket = "/path/to/control.sock"   # default: control.sock in the home directory
-# allow_uids = [501]                 # other local users who may act as the owner
-show_codes = true         # false: approval codes are never shown on the socket
+# allow_uids = [501]                 # other users on this machine who may connect.
+                                     # Everyone listed can act as you. Default: only the
+                                     # user the daemon runs as.
+show_codes = true           # show approval codes to clients of the socket. Set false once
+                            # another device of yours carries them, so that approving
+                            # needs that device.
 
-# Extensions: programs that give the assistant more tools (RFC 0011). Any program that
-# speaks the Model Context Protocol on its standard input and output will do; see
-# examples/extension/jotter.py. `aurilis status` shows how each is doing.
-#
-#   [extensions.jotter]
-#   command = ["/usr/bin/python3", "/opt/aurilis/jotter.py"]   # an absolute path
-#   secrets = ["jotter_token"]      # saved credentials to hand it (aurilis secret set NAME)
-#   pass_env = ["JOTTER_REGION"]    # variables of the daemon's to hand it; it gets no others
-#   timeout = "60s"                 # for one call
-#
-# The extension doesn't get to say how its tools are treated; you do. A tool you don't
-# mention is assumed to act on the world and to return private data, and always asks
-# first. Relax one by its name:
-#
-#   [extensions.jotter.tools.read]
-#   acts = false                    # it only reads
-#   private = false                 # and nothing private
-#   approval = "never"              # "always", "when_private" or "never"
-#   owner_only = false              # true: usable only when you ask directly
 
-# Mail, shipped with Aurilis (extensions/mail/mail.py; installed to /usr/local/lib/aurilis).
-# Save the password first, typed unseen:  aurilis secret set mail_password
+# ---------------------------------------------------------------------------------------
+# Extensions: programs that give the assistant more tools (RFC 0011)
 #
-#   [extensions.mail]
-#   command = ["/usr/bin/python3", "/usr/local/lib/aurilis/mail.py",
-#              "--imap", "imap.example.com", "--smtp", "smtp.example.com",
-#              "--user", "you@example.com", "--name", "Your Name"]
-#   secrets = ["mail_password"]
+# Any program that speaks the Model Context Protocol on its standard input and output
+# will do; examples/extension/jotter.py is the whole protocol in one file. `aurilis
+# status` shows how each is doing.
 #
-# Proton Mail, through Proton Mail Bridge running on this machine: the same, with
-#   command = ["/usr/bin/python3", "/usr/local/lib/aurilis/mail.py", "--proton-bridge",
-#              "--tls-cert", "/path/to/cert.pem", "--user", "you@proton.me"]
-# The password to save is the one Bridge shows for the mailbox. cert.pem is a copy of the
-# certificate Bridge made for itself; save it once, with Bridge running:
+# An extension doesn't get to say how its tools are treated: you do, here. A tool you
+# don't mention is treated as strictly as a tool can be: it is assumed to act on the
+# world and to return private data, and it asks you first, every time.
+# ---------------------------------------------------------------------------------------
+
+# [extensions.jotter]
+# command = ["/usr/bin/python3", "/opt/aurilis/jotter.py"]   # the program, as an absolute
+#                                                            # path, and its arguments
+# secrets = ["jotter_token"]      # saved credentials to hand it (aurilis secret set NAME).
+#                                 # It gets no others.
+# pass_env = ["JOTTER_REGION"]    # variables of the daemon's own environment to hand it.
+#                                 # It gets no others, and never the model provider's key.
+# timeout = "60s"                 # how long one call may take. Default 60s.
+#
+# [extensions.jotter.tools.read]  # relax one tool, by the extension's own name for it
+# acts = false                    # it only reads. Default true: it reaches the outside
+#                                 # world, so the policy guard checks each call.
+# private = false                 # what it returns isn't private. Default true: once it
+#                                 # has run, tools that publish ask first.
+# approval = "never"              # when to ask you:
+#                                 #   "always"        every time (the default)
+#                                 #   "when_private"  only once private data is in the
+#                                 #                   conversation
+#                                 #   "never"         run without asking
+# owner_only = false              # true: usable only in reply to a message you typed,
+#                                 # never from an event or a scheduled task. Default false.
+
+
+# ---------------------------------------------------------------------------------------
+# Mail, an extension shipped with Aurilis (extensions/mail/mail.py)
+#
+# It needs IMAP and SMTP and a password; for most providers (Gmail, iCloud, Fastmail)
+# that is an "app password" made in the account's security settings. Save it first,
+# typed unseen:
+#
+#   aurilis secret set mail_password
+#
+# The installer puts mail.py in /usr/local/lib/aurilis; from a checkout, use the path to
+# extensions/mail/mail.py. Run it with --help for every argument.
+# ---------------------------------------------------------------------------------------
+
+# [extensions.mail]
+# command = ["/usr/bin/python3", "/usr/local/lib/aurilis/mail.py",
+#            "--imap", "imap.example.com",    # HOST or HOST:PORT. 993 (the default) is
+#                                             # TLS; any other port uses STARTTLS
+#            "--smtp", "smtp.example.com",    # HOST or HOST:PORT. 465 (the default) is
+#                                             # TLS; any other port uses STARTTLS
+#            "--user", "you@example.com",     # the name to sign in with
+#            "--name", "Your Name",           # optional: shown beside your address
+#            "--from", "you@example.com",     # optional: the sending address, if not --user
+#            "--delete-means", "archive"]     # optional: what "delete" does. "archive"
+#                                             # (the default) keeps the message out of
+#                                             # the inbox; "trash" puts it in the mail
+#                                             # provider's trash, which the provider
+#                                             # empties on its own schedule. Nothing is
+#                                             # ever removed for good by Aurilis.
+# secrets = ["mail_password"]                 # or another name, with "--secret", "NAME"
+#
+# Proton Mail has no IMAP of its own. Install Proton Mail Bridge, sign in, and use this
+# command instead. The password to save is the one Bridge shows for the mailbox.
+#
+# command = ["/usr/bin/python3", "/usr/local/lib/aurilis/mail.py",
+#            "--proton-bridge",               # Bridge's usual addresses on this machine
+#            "--tls-cert", "/path/to/cert.pem",   # Bridge's own certificate; see below
+#            "--user", "you@proton.me"]
+#
+# Bridge makes its own certificate. Save a copy once, with Bridge running, and from then
+# on only a server holding that certificate is trusted:
+#
 #   python3 /usr/local/lib/aurilis/mail.py --proton-bridge --tls-cert /path/to/cert.pem --fetch-cert
 #
-#   [extensions.mail.tools.search]   # looking needs no approval. What it returns is still
-#   acts = false                     # private, so once mail has been read, tools that
-#   approval = "never"               # publish ask first.
+# The tools, and how to treat them. Looking needs no approval; what it returns is still
+# private, so once mail has been read, tools that publish ask first.
 #
-#   [extensions.mail.tools.read]
-#   acts = false
-#   approval = "never"
+# [extensions.mail.tools.search]
+# acts = false
+# approval = "never"
 #
-# `send` and `move` aren't mentioned, so each waits for your OK. `move` puts messages in
-# the trash, the archive or back in the inbox, and never deletes one for good. To let it
-# tidy up without asking each time:
+# [extensions.mail.tools.read]
+# acts = false
+# approval = "never"
 #
-#   [extensions.mail.tools.move]
-#   approval = "never"
+# `send` and `move` aren't mentioned, so each waits for your OK. `move` archives a
+# message, puts it back in the inbox, or deletes it (see --delete-means). To let it tidy
+# up without asking each time:
+#
+# [extensions.mail.tools.move]
+# approval = "never"
 
-# The web surface: /chat, /ops and /library, in a browser. Off unless `listen` is set.
-# There is no password: `aurilis web link` prints a one-time link that signs a browser in.
+
+# ---------------------------------------------------------------------------------------
+# The web pages: /chat, /ops and /library, in a browser (RFC 0008)
 #
+# Off unless `listen` is set. There is no password: `aurilis web link` prints a one-time
+# link that signs a browser in (RFC 0009).
+# ---------------------------------------------------------------------------------------
+
 # Behind a reverse proxy on this machine, for HTTPS (see deploy/Caddyfile.example):
-#   [http]
-#   url = "https://aurilis.example.com"    # how you reach it
-#   listen = "unix:/run/aurilis-main/http.sock"
-#   proxy_uid = 994                        # `id -u caddy`: the only local user served
 #
-# Or on an address:
-#   [http]
-#   url = "http://127.0.0.1:8788"
-#   listen = "127.0.0.1:8788"
+# [http]
+# url = "https://aurilis.example.com"            # how you reach it; sign-in links use it
+# listen = "unix:/run/aurilis-main/http.sock"    # where the daemon serves
+# proxy_uid = 994                                # `id -u caddy`: the only local user
+#                                                # served. Required for a unix: listener.
 #
-# Optional, on a machine with Tailscale: also require the caller to be one of these logins.
-#   allow_logins = ["you@example.com"]
+# Or on an address, with no proxy:
+#
+# [http]
+# url = "http://127.0.0.1:8788"
+# listen = "127.0.0.1:8788"
+#
+# Other settings of [http]:
+#
+# hosts = ["aurilis.example.com"]                # the names a request may use for the
+#                                                # daemon. Default: the host in `url`.
+# allow_logins = ["you@example.com"]             # on a machine with Tailscale: also
+#                                                # require the caller to be one of these
+#                                                # logins. Default: no such check.
+# tailscale_socket = "/run/tailscale/tailscaled.sock"   # where to ask Tailscale who is
+#                                                       # calling. This is the default.

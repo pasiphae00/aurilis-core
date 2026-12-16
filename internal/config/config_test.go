@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +91,53 @@ owner_only = true
 	} {
 		if _, err := load(t, body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want %q", body, err, want)
+		}
+	}
+}
+
+// The example file is the documentation of the configuration, so it is held to the code:
+// what it shows as a default is the default, and it mentions every setting there is.
+func TestExampleShowsEverySettingAndTheRealDefaults(t *testing.T) {
+	example := filepath.Join("..", "..", "config.example.toml")
+	text, err := os.ReadFile(example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	none, err := Load(func(k string) string { return map[string]string{"AURILIS_HOME": home}[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := Load(func(k string) string { return map[string]string{"AURILIS_HOME": home, "AURILIS_CONFIG": example}[k] })
+	if err != nil {
+		t.Fatalf("the example doesn't load: %v", err)
+	}
+	if !reflect.DeepEqual(none, shown) {
+		t.Errorf("the example's uncommented lines aren't the defaults:\n file: %+v\n none: %+v", shown, none)
+	}
+
+	var keys func(reflect.Type, map[string]bool)
+	keys = func(rt reflect.Type, out map[string]bool) {
+		for rt.Kind() == reflect.Pointer || rt.Kind() == reflect.Map || rt.Kind() == reflect.Slice {
+			rt = rt.Elem()
+		}
+		if rt.Kind() != reflect.Struct {
+			return
+		}
+		for i := range rt.NumField() {
+			f := rt.Field(i)
+			if tag := f.Tag.Get("toml"); tag != "" && tag != "-" {
+				out[tag] = true
+				keys(f.Type, out)
+			}
+		}
+	}
+	all := map[string]bool{}
+	keys(reflect.TypeOf(Config{}), all)
+	for key := range all {
+		setting := regexp.MustCompile(`(?m)^#? ?(` + regexp.QuoteMeta(key) + ` = |\[(\w+\.)*` + regexp.QuoteMeta(key) + `[.\]])`)
+		if !setting.Match(text) {
+			t.Errorf("config.example.toml says nothing about %q", key)
 		}
 	}
 }

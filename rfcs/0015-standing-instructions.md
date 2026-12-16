@@ -1,8 +1,8 @@
 # RFC 0015: Standing instructions
 
-Status: draft
+Status: accepted
 
-Nothing here is built.
+Nothing here is built yet; "Not built" gives the order.
 
 "From now on, put promotional mail from this shop in the trash." The owner says it once
 and expects it to keep happening, without being asked each time and without being there.
@@ -40,9 +40,10 @@ A standing instruction is a record the owner approved, with three parts:
 5. A tool that reaches other people (sends, replies, forwards, pays, publishes) MUST NOT
    be given `standing`. The daemon refuses the configuration. An instruction that wants
    to reply to someone ends in an ordinary approval instead.
-6. A tool marked `standing` SHOULD be one whose effect can be undone. Moving mail to the
-   trash can; the shipped mail extension has no way to delete for good, so no
-   instruction can.
+6. A tool marked `standing` SHOULD be one whose effect can be undone. The shipped mail
+   extension has no way to remove a message for good, so no instruction can. What
+   "delete" does is the owner's setting in the extension, not a choice the instruction
+   or a model makes: the archive by default, the provider's trash if the owner chose it.
 7. An instruction never calls the conversation's model with the conversation's tools.
    There is no turn. Code matches, at most one small-tier model call answers the
    question (RFC 0013), and code makes the one fixed call.
@@ -77,6 +78,21 @@ sometimes be wrong, and sometimes be lied to.
     was approved, never on the backlog. Clearing a backlog is an ordinary request with
     an ordinary approval.
 
+## Rehearsal
+
+19. An instruction whose "which" asks a model starts as a rehearsal: for its first
+    days it records what it would have done and does nothing. The owner looks at the
+    record and switches it on, or it is switched on by them at once if they say so when
+    approving. A model's judgement is the part most likely to be wrong, and this is the
+    cheap way to find out before mail has moved.
+20. An instruction with conditions checked only by code acts from the start.
+
+## Telling instead of acting
+
+21. An instruction's "then" MAY be to tell the owner, at an alert level, instead of a
+    tool call: "tell me at once when mail from this person arrives". It reaches nobody
+    but the owner, so it needs no `standing` tool, and it never rehearses.
+
 ## What the owner sees
 
 15. Every action an instruction takes is recorded: which instruction, which item, what
@@ -98,15 +114,13 @@ All of it. In order:
    `aurilis status`.
 2. The record, its approval (rules 1 to 3), and code-only conditions: an instruction
    that matches a sender and moves the message. No model call yet.
-3. The question (rules 8 to 10), which needs tiers (RFC 0013).
-4. The log, the pause, and the brief (rules 15 to 18).
+3. Telling instead of acting (rule 21).
+4. The question (rules 8 to 10) and its rehearsal (rules 19 and 20), which need tiers
+   (RFC 0013).
+5. The log, the pause, and the brief (rules 15 to 18).
 
 ## Open
 
-- Whether an instruction may raise an alert instead of acting ("tell me at once when
-  mail from this person arrives"). It reaches nobody but the owner, so it likely needs
-  no `standing` mark at all, and is the same machinery as mail triage.
-- Whether the first weeks of an instruction should run as a rehearsal: it records what
-  it would have done and the owner switches it on after looking.
 - Scheduled tasks ("every morning, check this") are the same "when" with a clock. They
   run a model with tools, which rule 7 forbids here, so they stay their own design.
+- How many days a rehearsal lasts by default, and whether it ends by itself.

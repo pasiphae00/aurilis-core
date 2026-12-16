@@ -65,7 +65,7 @@ class FakeIMAP:
 
     def select(self, folder, readonly=False):
         FakeIMAP.log.append(("select", folder, readonly))
-        return ("OK", [b"3"]) if folder in ('"INBOX"', '"Papelera"') else ("NO", [b"no such mailbox"])
+        return ("OK", [b"3"]) if folder in ('"INBOX"', '"Papelera"', '"Todos"') else ("NO", [b"no such mailbox"])
 
     def capability(self):
         return "OK", [" ".join(self.capabilities).encode()]
@@ -276,34 +276,42 @@ class MailTest(unittest.TestCase):
             mail.fetch_cert(mail.options(["--proton-bridge", "--tls-cert", path, "--fetch-cert", "--user", "you@proton.me"]), out)
 
     def test_move(self):
-        text, err = self.call("move", ids=[7, 4, 4, 99], to="trash")
+        # Delete means the archive unless the owner said otherwise.
+        text, err = self.call("move", ids=[7, 4, 4, 99], to="delete")
         self.assertFalse(err, text)
         self.assertEqual(text.split("\n"), [
-            "Moved 2 to Papelera:",
+            "Moved 2 to Todos (where deleted mail is set to go):",
             "2026-12-08 09:30 | From: Ann <ann@example.com> | Subject: Lunch?",
             "2026-12-08 09:30 | From: José <jose@example.com> | Subject: Factura pendiente",
-            'To undo: move ids [31, 32] with folder "Papelera" and to inbox.',
+            'To undo: move ids [31, 32] with folder "Todos" and to inbox.',
             "(1 of the ids weren't found and were left alone)",
         ])
         self.assertIn(("select", '"INBOX"', False), FakeIMAP.log)
-        self.assertIn(("MOVE", "4,7", '"Papelera"'), FakeIMAP.log)
-        # A move is the only change ever asked of the server: nothing is deleted for good.
+        self.assertIn(("MOVE", "4,7", '"Todos"'), FakeIMAP.log)
+        # A move is the only change ever asked of the server: nothing is removed for good.
         self.assertFalse([e for e in FakeIMAP.log if e[0] in ("STORE", "EXPUNGE", "COPY")])
         text, err = self.call("move", ids=[4], to="archive")
         self.assertEqual((err, text.split("\n")[0]), (False, "Moved 1 to Todos:"))
+
+    def test_delete_means_what_the_owner_set(self):
+        self.mail = mail.Mail(mail.options(["--imap", "imap.example.com", "--smtp", "smtp.example.com", "--user", "you@example.com", "--delete-means", "trash"]))
+        text, err = self.call("move", ids=[4], to="delete")
+        self.assertEqual((err, text.split("\n")[0]), (False, "Moved 1 to Papelera (where deleted mail is set to go):"))
         FakeIMAP.box[31] = FakeIMAP.box[4]  # as it is numbered in the trash
         text, err = self.call("move", ids=[31], to="inbox", folder="Papelera")
         self.assertFalse(err, text)
         self.assertIn(("MOVE", "31", '"INBOX"'), FakeIMAP.log)
-        self.assertIn('To undo: move ids [31, 32] with folder "INBOX" and to trash.', text)
+        self.assertIn('To undo: move ids [31, 32] with folder "INBOX" and to delete.', text)
+        with self.assertRaises(SystemExit):
+            mail.options(["--imap", "i", "--smtp", "s", "--user", "u", "--delete-means", "forever"])
 
     def test_move_refuses(self):
         for args, want in [
-            (dict(ids=[], to="trash"), "between 1 and 100"),
-            (dict(ids=list(range(1, 102)), to="trash"), "between 1 and 100"),
-            (dict(ids=[4], to="Papelera"), "trash, archive, inbox"),
+            (dict(ids=[], to="delete"), "between 1 and 100"),
+            (dict(ids=list(range(1, 102)), to="delete"), "between 1 and 100"),
+            (dict(ids=[4], to="trash"), "archive, delete, inbox"),  # the trash can't be named: only the setting reaches it
             (dict(ids=[4], to="inbox"), "already in INBOX"),
-            (dict(ids=[99], to="trash"), "none of those ids"),
+            (dict(ids=[99], to="delete"), "none of those ids"),
         ]:
             text, err = self.call("move", **args)
             self.assertTrue(err, args)
@@ -311,7 +319,7 @@ class MailTest(unittest.TestCase):
         self.assertFalse([e for e in FakeIMAP.log if e[0] == "MOVE"])
         FakeIMAP.capabilities = ("IMAP4REV1",)
         self.addCleanup(setattr, FakeIMAP, "capabilities", ("IMAP4REV1", "MOVE", "UIDPLUS"))
-        text, err = self.call("move", ids=[4], to="trash")
+        text, err = self.call("move", ids=[4], to="delete")
         self.assertTrue(err)
         self.assertIn("nothing was moved", text)
 
