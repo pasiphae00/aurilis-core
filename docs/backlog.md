@@ -9,8 +9,9 @@ owner, then the surfaces.
 
 ## Not yet verified
 
-- **A live model call.** Everything is tested against a scripted model, and the request
-  JSON is checked by test, but no request has been accepted by the real API from this tree.
+- **A live model call** has been made from this tree: a reply, a tool call, an approved
+  batch, the provider's web search, both guards and a reminder. Not yet seen live: a
+  guard refusing or sending a reply back, a session rolling over, a non-default mode.
 - **The mail extension** against a real IMAP and SMTP server.
 - **The Mac app** builds and its client is checked against a live daemon; the panel itself
   has not been looked at on screen.
