@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/peercred"
+	"github.com/pasiphae00/aurilis-core/internal/channel"
+	"github.com/pasiphae00/aurilis-core/internal/peercred"
 )
 
 // Backend is what the socket serves: the daemon, seen from a client.

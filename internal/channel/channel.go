@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
+	"github.com/pasiphae00/aurilis-core/internal/store"
 )
 
 // Message is one thing said to the owner.

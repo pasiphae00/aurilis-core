@@ -17,7 +17,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
+	"github.com/pasiphae00/aurilis-core/internal/llm"
 )
 
 // Client talks to the Claude API.
@@ -254,7 +254,7 @@ func classify(err error) error {
 	}
 	switch {
 	case api.StatusCode == http.StatusUnauthorized, api.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("%w (set ANTHROPIC_API_KEY in the daemon's environment, or run `ant auth login` as its user): %w", llm.ErrAuth, err)
+		return fmt.Errorf("%w (set ANTHROPIC_API_KEY in the daemon's environment or in a .env where it starts, or run `ant auth login` as its user): %w", llm.ErrAuth, err)
 	case api.StatusCode == http.StatusTooManyRequests:
 		return fmt.Errorf("%w: %w", llm.ErrRateLimited, err)
 	case api.StatusCode == http.StatusRequestEntityTooLarge,

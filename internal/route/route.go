@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
+	"github.com/pasiphae00/aurilis-core/internal/llm"
+	"github.com/pasiphae00/aurilis-core/internal/store"
 )
 
 // Profile is one way to run the conversation.

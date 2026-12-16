@@ -28,7 +28,11 @@ approval, its output is wrapped as untrusted, credentials are scrubbed. This is 
 on an extension, a surface, or the engine's rules. The guards are off, because they are
 model calls; `aurilis status` says so.
 
-    make dev MODEL=live     # the real model; needs ANTHROPIC_API_KEY or `ant auth login`
+    make dev MODEL=live     # the real model; reads the key from .env (copy .env.example)
+
+`.env` at the top of the repository is the local convention for the key. The daemon reads
+it itself, from the directory it is started in, so a plain `go run ./cmd/aurilisd` works
+the same way. What is already exported wins over the file, and the file is ignored by git.
 
 Use that for what only a model can show: how it uses a tool's description, the guards, a
 whole conversation.

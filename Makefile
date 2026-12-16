@@ -16,7 +16,7 @@ fmt:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "run gofmt -w on the files above"; exit 1; }
 
 # A daemon for development, with its state in .dev/ and a stand-in for the model.
-# `make dev MODEL=live` uses the real one. Talk to it with dev/aurilis.
+# `make dev MODEL=live` uses the real one, with the key from .env. Talk to it with dev/aurilis.
 dev:
 	./dev/run.sh $(or $(MODEL),offline)
 

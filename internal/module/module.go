@@ -9,8 +9,8 @@ package module
 import (
 	"context"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/sched"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
+	"github.com/pasiphae00/aurilis-core/internal/sched"
+	"github.com/pasiphae00/aurilis-core/internal/tool"
 )
 
 // Module is one feature's contribution to the daemon.

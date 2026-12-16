@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/cli"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/config"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/extension/exttest"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/llm/llmtest"
+	"github.com/pasiphae00/aurilis-core/internal/channel"
+	"github.com/pasiphae00/aurilis-core/internal/cli"
+	"github.com/pasiphae00/aurilis-core/internal/config"
+	"github.com/pasiphae00/aurilis-core/internal/control"
+	"github.com/pasiphae00/aurilis-core/internal/extension/exttest"
+	"github.com/pasiphae00/aurilis-core/internal/llm"
+	"github.com/pasiphae00/aurilis-core/internal/llm/llmtest"
 )
 
 // The whole service, end to end, with a scripted model: the real database, the real socket
@@ -106,7 +106,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("after the switch: model %q, %d messages carried", last.Model, len(last.Messages))
 	}
 
-	if got := run("status"); !strings.Contains(got, "approvals waiting: 0") || !strings.Contains(got, "job reminders: ok") || !strings.Contains(got, "tools: 8") {
+	if got := run("status"); !regexp.MustCompile(`approvals +0 waiting`).MatchString(got) || !strings.Contains(got, "reminders ok") || !regexp.MustCompile(`tools +8\n`).MatchString(got) {
 		t.Errorf("status = %q", got)
 	}
 	if got := run("approvals"); got != "Nothing is waiting for approval.\n" {

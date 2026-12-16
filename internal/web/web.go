@@ -25,8 +25,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/peercred"
+	"github.com/pasiphae00/aurilis-core/internal/control"
+	"github.com/pasiphae00/aurilis-core/internal/peercred"
 )
 
 // Line is one thing said in the conversation, as the owner saw it.

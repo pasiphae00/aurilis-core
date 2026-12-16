@@ -104,7 +104,8 @@ would speak to it for ever.
     surface it is going to. A reply can repeat what the model read, and an escape sequence
     in it would otherwise run in the owner's terminal.
 22. The command line removes them again from everything it prints, so it is safe against a
-    daemon that didn't.
+    daemon that didn't. The colour it uses at a terminal is its own: its styling carries a
+    random mark chosen when the program starts, and nothing else gets through.
 23. The web pages escape every value and load nothing from anywhere else (RFC 0008).
 
 ## Not built

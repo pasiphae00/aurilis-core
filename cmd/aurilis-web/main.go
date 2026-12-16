@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/webcmd"
+	"github.com/pasiphae00/aurilis-core/internal/webcmd"
 )
 
 func main() {

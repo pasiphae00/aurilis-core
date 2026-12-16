@@ -8,3 +8,11 @@ secrets/
 .DS_Store
 /.dev/
 __pycache__/
+
+# Credentials never go in the repository (CLAUDE.md, RFC 0012).
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key

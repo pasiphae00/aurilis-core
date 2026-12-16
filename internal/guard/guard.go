@@ -24,10 +24,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/llm"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/usage"
+	"github.com/pasiphae00/aurilis-core/internal/llm"
+	"github.com/pasiphae00/aurilis-core/internal/store"
+	"github.com/pasiphae00/aurilis-core/internal/textsafe"
+	"github.com/pasiphae00/aurilis-core/internal/usage"
 )
 
 // MaxInbound is the longest owner message accepted, in bytes.

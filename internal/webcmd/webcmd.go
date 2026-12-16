@@ -20,11 +20,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/buildinfo"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/config"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/web"
+	"github.com/pasiphae00/aurilis-core/internal/buildinfo"
+	"github.com/pasiphae00/aurilis-core/internal/config"
+	"github.com/pasiphae00/aurilis-core/internal/control"
+	"github.com/pasiphae00/aurilis-core/internal/store"
+	"github.com/pasiphae00/aurilis-core/internal/web"
 )
 
 // Usage is the help text.

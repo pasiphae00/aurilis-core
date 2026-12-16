@@ -11,12 +11,12 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/channel"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/extension"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/guard"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/module"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/sched"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/usage"
+	"github.com/pasiphae00/aurilis-core/internal/channel"
+	"github.com/pasiphae00/aurilis-core/internal/extension"
+	"github.com/pasiphae00/aurilis-core/internal/guard"
+	"github.com/pasiphae00/aurilis-core/internal/module"
+	"github.com/pasiphae00/aurilis-core/internal/sched"
+	"github.com/pasiphae00/aurilis-core/internal/usage"
 )
 
 // Protocol is the version both ends must share. It changes only when an existing message

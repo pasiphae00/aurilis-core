@@ -12,8 +12,6 @@ owner, then the surfaces.
 - **A live model call.** Everything is tested against a scripted model, and the request
   JSON is checked by test, but no request has been accepted by the real API from this tree.
 - **The mail extension** against a real IMAP and SMTP server.
-- **The installer** copying the shipped extensions: `deploy/install_test.sh` runs only on
-  Linux and wasn't run after that change.
 - **The Mac app** builds and its client is checked against a live daemon; the panel itself
   has not been looked at on screen.
 

@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
+	"github.com/pasiphae00/aurilis-core/internal/control"
+	"github.com/pasiphae00/aurilis-core/internal/store"
 )
 
 type fakeID map[string]string
@@ -442,7 +442,7 @@ func TestBuiltOnTheClientAPIOnly(t *testing.T) {
 		}
 		for _, imp := range parsed.Imports {
 			path := strings.Trim(imp.Path.Value, `"`)
-			if _, pkg, ours := strings.Cut(path, "/pasiphae-aurilis/internal/"); ours && !allowed[pkg] {
+			if _, pkg, ours := strings.Cut(path, "/aurilis-core/internal/"); ours && !allowed[pkg] {
 				t.Errorf("%s imports internal/%s: the web surface may use only the client API (control), its own store, and peercred", f, pkg)
 			}
 		}

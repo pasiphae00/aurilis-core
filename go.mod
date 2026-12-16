@@ -1,4 +1,4 @@
-module github.com/pasiphae00/pasiphae-aurilis
+module github.com/pasiphae00/aurilis-core
 
 go 1.27
 

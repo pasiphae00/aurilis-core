@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/module"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/store"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
+	"github.com/pasiphae00/aurilis-core/internal/control"
+	"github.com/pasiphae00/aurilis-core/internal/module"
+	"github.com/pasiphae00/aurilis-core/internal/store"
+	"github.com/pasiphae00/aurilis-core/internal/textsafe"
 )
 
 // The transcript is what the owner was shown, on any channel: their messages, the replies

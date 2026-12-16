@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/config"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/daemon"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/llm/llmtest"
+	"github.com/pasiphae00/aurilis-core/internal/config"
+	"github.com/pasiphae00/aurilis-core/internal/daemon"
+	"github.com/pasiphae00/aurilis-core/internal/llm/llmtest"
 )
 
 // The web pages as a program of their own: a real daemon with no web surface configured,

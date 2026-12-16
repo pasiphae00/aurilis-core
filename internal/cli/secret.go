@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/control"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/secret"
+	"github.com/pasiphae00/aurilis-core/internal/control"
+	"github.com/pasiphae00/aurilis-core/internal/secret"
 )
 
 // secrets is `aurilis secret`: saving the credentials tools use (RFC 0012). A value is
@@ -35,7 +35,7 @@ func secrets(c *control.Client, cmd command, stdin io.Reader, out io.Writer) err
 				if len(s.UsedBy) > 0 {
 					used = "given to " + strings.Join(s.UsedBy, ", ")
 				}
-				fmt.Fprintf(&b, "%s: saved %s, %s\n", s.Name, s.Changed.Local().Format("2006-01-02 15:04"), used)
+				fmt.Fprintf(&b, "%s%s\n", cmd.bold(s.Name), cmd.dim(": saved "+s.Changed.Local().Format("2006-01-02 15:04")+", "+used))
 			}
 			return b.String()
 		})
@@ -63,7 +63,10 @@ func readSecret(in io.Reader, out io.Writer, prompt string) (string, error) {
 	f, ok := in.(*os.File)
 	var saved *unix.Termios
 	if ok {
-		saved, _ = unix.IoctlGetTermios(int(f.Fd()), ioctlGetTermios)
+		// It answers only for a terminal. The value it returns on an error isn't nil.
+		if t, err := unix.IoctlGetTermios(int(f.Fd()), ioctlGetTermios); err == nil {
+			saved = t
+		}
 	}
 	if saved == nil { // not a terminal
 		b, err := io.ReadAll(io.LimitReader(in, secret.MaxValue+2))

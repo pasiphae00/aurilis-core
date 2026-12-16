@@ -20,7 +20,7 @@ in this repository are three, and none of them reaches into the daemon.
 ## Run it
 
     make build
-    ant auth login                 # or: export ANTHROPIC_API_KEY=...
+    cp .env.example .env           # put ANTHROPIC_API_KEY in it (or: ant auth login)
     bin/aurilisd &                 # state lives in ~/.aurilis (or $AURILIS_HOME)
     bin/aurilis chat
 

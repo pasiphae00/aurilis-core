@@ -22,8 +22,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
-	"github.com/pasiphae00/pasiphae-aurilis/internal/tool"
+	"github.com/pasiphae00/aurilis-core/internal/textsafe"
+	"github.com/pasiphae00/aurilis-core/internal/tool"
 )
 
 const (

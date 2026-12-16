@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
+	"github.com/pasiphae00/aurilis-core/internal/textsafe"
 )
 
 // systemPrompt is who the assistant is and the few rules of the house it needs to know.

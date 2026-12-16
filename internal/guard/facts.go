@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/pasiphae00/pasiphae-aurilis/internal/textsafe"
+	"github.com/pasiphae00/aurilis-core/internal/textsafe"
 )
 
 // Facts is the gate on replies. A turn that looked nothing up but whose reply may state
