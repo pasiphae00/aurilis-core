@@ -100,7 +100,12 @@ show_codes = true         # false: approval codes are never shown on the socket
 #   acts = false
 #   approval = "never"
 #
-# `send` isn't mentioned, so every message waits for your OK.
+# `send` and `move` aren't mentioned, so each waits for your OK. `move` puts messages in
+# the trash, the archive or back in the inbox, and never deletes one for good. To let it
+# tidy up without asking each time:
+#
+#   [extensions.mail.tools.move]
+#   approval = "never"
 
 # The web surface: /chat, /ops and /library, in a browser. Off unless `listen` is set.
 # There is no password: `aurilis web link` prints a one-time link that signs a browser in.

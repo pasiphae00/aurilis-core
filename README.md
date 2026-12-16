@@ -58,7 +58,8 @@ The Mac app: `make dash`, then `apps/dash/scripts/install.sh`.
 - Notes (long-term memory), reminders, and the provider's web search and fetch.
 - Credentials you save from the command line, which extensions can use and the model
   never sees.
-- Mail, as an extension: search, read, and send with your approval.
+- Mail, as an extension: search and read; send, and move to the trash or the archive, with
+  your approval.
 - Extensions: any program that speaks the Model Context Protocol adds tools. A tool you
   haven't spoken for always asks first, and its output is always treated as a stranger's.
 
@@ -79,7 +80,7 @@ file. Point the configuration at it and restart:
 ## Give it your mail
 
 Mail is an extension that ships with Aurilis ([`extensions/mail`](extensions/mail/mail.py)):
-search, read and send, over IMAP and SMTP, with any provider that offers an app password.
+search, read, send and move, over IMAP and SMTP, with any provider that offers an app password.
 
     bin/aurilis secret set mail_password     # you type it; it isn't shown
 

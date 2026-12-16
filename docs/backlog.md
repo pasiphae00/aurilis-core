@@ -49,6 +49,10 @@ Each of these is an extension unless it turns out to need the engine's tables.
   and tested against stand-ins for the servers and on one real mailbox. Still to do:
   drafts, attachments, folders other than by name, marking as read, and a copy in Sent
   for providers that don't keep one.
+- **Standing instructions** (RFC 0015, draft). "From now on, put this shop's promotions
+  in the trash": said once, approved once, then done by code as mail arrives, with a
+  record and an undo. Mail can now be moved to the trash or the archive when asked;
+  nothing yet watches for new mail or acts without being asked.
 - **Mail, further.** Triage: each new message sorted by a small model (RFC 0013), the
   important ones raised as an alert, the rest kept for the brief. Follow-ups: a list of
   replies the owner owes and replies they are waiting for, rebuilt from the inbox and the

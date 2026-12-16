@@ -61,12 +61,29 @@ class FakeIMAP:
             raise mail.imaplib.IMAP4.error("[AUTHENTICATIONFAILED] bad password " + password)
         FakeIMAP.log.append(("login", user))
 
+    capabilities = ("IMAP4REV1", "MOVE", "UIDPLUS")
+
     def select(self, folder, readonly=False):
         FakeIMAP.log.append(("select", folder, readonly))
-        return ("OK", [b"3"]) if folder == '"INBOX"' else ("NO", [b"no such mailbox"])
+        return ("OK", [b"3"]) if folder in ('"INBOX"', '"Papelera"') else ("NO", [b"no such mailbox"])
+
+    def capability(self):
+        return "OK", [" ".join(self.capabilities).encode()]
+
+    def list(self):
+        # The trash is named in the owner's language; only its role says what it is.
+        return "OK", [b'(\\HasNoChildren) "/" "INBOX"', b'(\\HasNoChildren \\Trash) "/" "Papelera"', b'(\\All \\HasNoChildren) "/" "Todos"']
+
+    def response(self, code):
+        return code, [b"1 4,7 31:32"] if self.moved else [None]
+
+    moved = False
 
     def uid(self, command, *args):
         FakeIMAP.log.append((command,) + args + ((self.literal,) if self.literal else ()))
+        if command == "MOVE":
+            self.moved = True
+            return "OK", [b"Done"]
         if command == "SEARCH":
             return "OK", [b" ".join(str(u).encode() for u in sorted(self.box))]
         ids = [int(i) for i in args[0].split(",")]
@@ -258,6 +275,46 @@ class MailTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):  # and never replaces one already trusted
             mail.fetch_cert(mail.options(["--proton-bridge", "--tls-cert", path, "--fetch-cert", "--user", "you@proton.me"]), out)
 
+    def test_move(self):
+        text, err = self.call("move", ids=[7, 4, 4, 99], to="trash")
+        self.assertFalse(err, text)
+        self.assertEqual(text.split("\n"), [
+            "Moved 2 to Papelera:",
+            "2026-12-08 09:30 | From: Ann <ann@example.com> | Subject: Lunch?",
+            "2026-12-08 09:30 | From: José <jose@example.com> | Subject: Factura pendiente",
+            'To undo: move ids [31, 32] with folder "Papelera" and to inbox.',
+            "(1 of the ids weren't found and were left alone)",
+        ])
+        self.assertIn(("select", '"INBOX"', False), FakeIMAP.log)
+        self.assertIn(("MOVE", "4,7", '"Papelera"'), FakeIMAP.log)
+        # A move is the only change ever asked of the server: nothing is deleted for good.
+        self.assertFalse([e for e in FakeIMAP.log if e[0] in ("STORE", "EXPUNGE", "COPY")])
+        text, err = self.call("move", ids=[4], to="archive")
+        self.assertEqual((err, text.split("\n")[0]), (False, "Moved 1 to Todos:"))
+        FakeIMAP.box[31] = FakeIMAP.box[4]  # as it is numbered in the trash
+        text, err = self.call("move", ids=[31], to="inbox", folder="Papelera")
+        self.assertFalse(err, text)
+        self.assertIn(("MOVE", "31", '"INBOX"'), FakeIMAP.log)
+        self.assertIn('To undo: move ids [31, 32] with folder "INBOX" and to trash.', text)
+
+    def test_move_refuses(self):
+        for args, want in [
+            (dict(ids=[], to="trash"), "between 1 and 100"),
+            (dict(ids=list(range(1, 102)), to="trash"), "between 1 and 100"),
+            (dict(ids=[4], to="Papelera"), "trash, archive, inbox"),
+            (dict(ids=[4], to="inbox"), "already in INBOX"),
+            (dict(ids=[99], to="trash"), "none of those ids"),
+        ]:
+            text, err = self.call("move", **args)
+            self.assertTrue(err, args)
+            self.assertIn(want, text)
+        self.assertFalse([e for e in FakeIMAP.log if e[0] == "MOVE"])
+        FakeIMAP.capabilities = ("IMAP4REV1",)
+        self.addCleanup(setattr, FakeIMAP, "capabilities", ("IMAP4REV1", "MOVE", "UIDPLUS"))
+        text, err = self.call("move", ids=[4], to="trash")
+        self.assertTrue(err)
+        self.assertIn("nothing was moved", text)
+
     def test_send_refuses(self):
         for args, want in [
             (dict(to=["bob@example.org\nBcc: eve@example.net"], subject="s", body="b"), "isn't a plain address"),
@@ -296,7 +353,7 @@ class MailTest(unittest.TestCase):
         mail.serve(self.mail, lines, out)
         replies = [json.loads(l) for l in out.getvalue().splitlines()]
         self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4])
-        self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]], ["search", "read", "send"])
+        self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]], ["search", "read", "send", "move"])
         self.assertFalse(replies[2]["result"]["isError"])
         self.assertIn("Thursday at one?", replies[2]["result"]["content"][0]["text"])
         self.assertEqual(replies[3]["error"]["code"], -32601)

@@ -1,0 +1,112 @@
+# RFC 0015: Standing instructions
+
+Status: draft
+
+Nothing here is built.
+
+"From now on, put promotional mail from this shop in the trash." The owner says it once
+and expects it to keep happening, without being asked each time and without being there.
+That is what a personal agent is for, and nothing in the engine does it today: every
+action waits for an approval (RFC 0004), and nothing but the owner or a module's timer can
+start work (RFC 0011, "Not built").
+
+It is also the most dangerous thing the engine will do. A standing instruction acts on a
+stranger's text, later, with nobody watching. Everything below exists to make that safe
+enough to be worth having.
+
+## What one is
+
+A standing instruction is a record the owner approved, with three parts:
+
+- **When**: something an extension reports. New mail is the first.
+- **Which**: conditions on what was reported. Some are checked by code (the sender's
+  address or domain, a header). At most one is a question for a model ("is this
+  promotional?"), answered yes or no.
+- **Then**: one tool call with its input fixed when the instruction was made, except
+  for the one field that names what was reported (the message's id).
+
+1. An instruction is made only in a turn the owner started, from what the owner typed.
+   Text from mail, a web page, an event or a task can't make, change or remove one
+   (as RFC 0002, rule 4).
+2. Making or changing one always asks for approval, whatever the session holds. The
+   request is built by code (RFC 0004, rule 4) and reads as a sentence: when, which,
+   then. The owner approves the instruction, and by that every action it will take.
+3. Instructions are listed, paused and deleted from any surface, without the model.
+
+## What it may do
+
+4. The action MUST be one the owner's configuration marks as safe to repeat unattended:
+   `standing = true` on the tool. An extension can't say this of itself (RFC 0011).
+5. A tool that reaches other people (sends, replies, forwards, pays, publishes) MUST NOT
+   be given `standing`. The daemon refuses the configuration. An instruction that wants
+   to reply to someone ends in an ordinary approval instead.
+6. A tool marked `standing` SHOULD be one whose effect can be undone. Moving mail to the
+   trash can; the shipped mail extension has no way to delete for good, so no
+   instruction can.
+7. An instruction never calls the conversation's model with the conversation's tools.
+   There is no turn. Code matches, at most one small-tier model call answers the
+   question (RFC 0013), and code makes the one fixed call.
+
+## The question a model answers
+
+The model that answers "is this promotional?" reads a stranger's message. It will
+sometimes be wrong, and sometimes be lied to.
+
+8. It is given the one item, wrapped as untrusted (RFC 0003), and the owner's question.
+   It has no tools. Its reply is one of the two words, parsed strictly; anything else is
+   "no" and is counted.
+9. So the most a hostile message can do is get the wrong answer about itself: be kept
+   when it should have gone, or go when it should have been kept. It can't change the
+   action, name another message, or reach the conversation. This is why rule 6 matters:
+   the worst case has to be one the owner can put right.
+10. Conditions checked by code are checked first, and the model is asked only about
+    items that passed them. A sender is matched on the address the mail came from, not
+    on the name shown beside it.
+
+## Hearing about things
+
+11. An extension reports events by being asked: the configuration names one of its tools
+    as the thing to poll and how often. The daemon calls it with a cursor it keeps, and
+    the extension answers with what is new since then and the next cursor. An extension
+    still can't call the daemon.
+12. What a poll returns is untrusted, and private if the tool is. It doesn't enter the
+    conversation by being polled.
+13. A poll that fails is a failed job: visible in `aurilis status`, retried next time,
+    and never a reason to act (RFC 0001, rule 11).
+14. On first use the cursor starts at now. An instruction acts on what arrives after it
+    was approved, never on the backlog. Clearing a backlog is an ordinary request with
+    an ordinary approval.
+
+## What the owner sees
+
+15. Every action an instruction takes is recorded: which instruction, which item, what
+    was done, and how to undo it. `aurilis` lists them, and so does the daily brief.
+16. An instruction that acted more than a set number of times in an hour pauses itself
+    and tells the owner. A rule that suddenly matches everything is a mistake or an
+    attack, and either way it should stop.
+17. An instruction whose tool or extension is gone, or whose `standing` mark was
+    removed, is paused and shown as such. It is never quietly dropped and never runs on
+    something else.
+18. The conversation's model is told, in the opening context, which instructions exist,
+    so it can answer "what did you do with that mail?" from the record of rule 15.
+
+## Not built
+
+All of it. In order:
+
+1. Polling (rules 11 to 14), with the mail extension's `new` tool, and the job in
+   `aurilis status`.
+2. The record, its approval (rules 1 to 3), and code-only conditions: an instruction
+   that matches a sender and moves the message. No model call yet.
+3. The question (rules 8 to 10), which needs tiers (RFC 0013).
+4. The log, the pause, and the brief (rules 15 to 18).
+
+## Open
+
+- Whether an instruction may raise an alert instead of acting ("tell me at once when
+  mail from this person arrives"). It reaches nobody but the owner, so it likely needs
+  no `standing` mark at all, and is the same machinery as mail triage.
+- Whether the first weeks of an instruction should run as a rehearsal: it records what
+  it would have done and the owner switches it on after looking.
+- Scheduled tasks ("every morning, check this") are the same "when" with a clock. They
+  run a model with tools, which rule 7 forbids here, so they stay their own design.

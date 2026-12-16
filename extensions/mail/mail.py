@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Mail for Aurilis: an extension (RFC 0011) that reads a mailbox over IMAP and sends over
-SMTP. It needs Python 3.9 or later and nothing else.
+"""Mail for Aurilis: an extension (RFC 0011) that reads and tidies a mailbox over IMAP and
+sends over SMTP. It needs Python 3.9 or later and nothing else.
 
 It works with any provider that offers IMAP and SMTP with a password; for most (Gmail,
 iCloud, Fastmail) that is an "app password" made in the account's security settings.
@@ -21,7 +21,9 @@ iCloud, Fastmail) that is an "app password" made in the account's security setti
     acts = false
     approval = "never"
 
-`send` is left out on purpose: a tool the configuration doesn't mention always asks first.
+`send` and `move` are left out on purpose: a tool the configuration doesn't mention always
+asks first. `move` puts messages in the trash, the archive or back in the inbox. Nothing
+here deletes a message for good.
 
 Proton Mail has no IMAP of its own: Proton Mail Bridge, a program from Proton for macOS,
 Linux and Windows, offers it on this machine. `--proton-bridge` is its usual addresses:
@@ -62,6 +64,10 @@ TIMEOUT = 30  # seconds, for each connection
 MAX_FETCH = 1 << 20  # bytes of one message that are downloaded
 MAX_BODY = 20000  # characters of a message's text that are returned
 MAX_RESULTS = 50
+MAX_MOVE = 100  # messages in one move
+# Where a message can be moved, and the role a server gives that folder. A mailbox with no
+# archive of its own keeps everything in "all mail".
+PLACES = {"trash": ["\\trash"], "archive": ["\\archive", "\\all"], "inbox": []}
 
 TOOLS = [
     {
@@ -105,6 +111,19 @@ TOOLS = [
                 "folder": {"type": "string", "description": "The folder reply_to is in. Default INBOX."},
             },
             "required": ["to", "subject", "body"],
+        },
+    },
+    {
+        "name": "move",
+        "description": "Move messages out of the way or back: to the trash, to the archive, or back to the inbox. Nothing is ever deleted for good; the trash is the mail provider's, which empties it on its own schedule. Returns what was moved and the ids to give to undo it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 100, "description": "The messages' ids, from search."},
+                "to": {"type": "string", "enum": ["trash", "archive", "inbox"], "description": "Where they go."},
+                "folder": {"type": "string", "description": "The folder they are in now. Default INBOX."},
+            },
+            "required": ["ids", "to"],
         },
     },
 ]
@@ -272,8 +291,8 @@ class Mail:
         context.check_hostname = False
         return context
 
-    def mailbox(self, folder):
-        """An IMAP connection with folder open, read-only."""
+    def mailbox(self, folder, change=False):
+        """An IMAP connection with folder open: read-only, unless change is set."""
         password = self.password()
         host, port = self.imap
         # As for SMTP below: the port for TLS from the first byte, or STARTTLS on any other.
@@ -286,7 +305,7 @@ class Mail:
             if port != 993:
                 conn.starttls(ssl_context=self.tls())
             conn.login(self.user, password)
-            status, _ = conn.select(quoted(folder or "INBOX"), readonly=True)
+            status, _ = conn.select(quoted(folder or "INBOX"), readonly=not change)
             if status != "OK":
                 raise Refused("there is no folder %s" % one_line(folder))
         except BaseException:
@@ -343,6 +362,57 @@ class Mail:
             if total > len(lines):
                 lines.append("(%d more match; narrow the search or raise the limit)" % (total - len(lines)))
             return "\n".join(lines)
+        finally:
+            close(conn)
+
+    def move(self, args):
+        ids = args.get("ids")
+        if not isinstance(ids, list) or not ids or len(ids) > MAX_MOVE:
+            raise Refused("give between 1 and %d message ids" % MAX_MOVE)
+        ids = sorted({int(i) for i in ids})
+        to = args.get("to")
+        if to not in PLACES:
+            raise Refused("`to` is one of: trash, archive, inbox")
+        source = args.get("folder") or "INBOX"
+        conn = self.mailbox(source, change=True)
+        try:
+            target = "INBOX" if to == "inbox" else special_folder(conn, to)
+            if target.lower() == source.lower():
+                raise Refused("those messages are already in %s" % one_line(target))
+            # The server's own MOVE does it in one step. Without it a move is a copy and a
+            # delete, and the delete would have to remove for good, which this never does.
+            # Asked now, not remembered: a server says more of what it can do after sign-in.
+            status, said = conn.capability()
+            if status != "OK" or b"MOVE" not in (said[0] or b"").upper().split():
+                raise Refused("this mail server can't move a message in one step, so nothing was moved")
+            status, data = conn.uid("FETCH", ",".join(str(i) for i in ids), "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+            lines, present = [], []
+            for meta, raw in fetched(data) if status == "OK" else []:
+                uid = re.search(rb"UID (\d+)", meta)
+                if not uid:
+                    continue
+                msg = email.message_from_bytes(raw, policy=email.policy.default)
+                present.append(int(uid.group(1)))
+                lines.append("%s | From: %s | Subject: %s" % (day(msg), sender(msg), one_line(header(msg, "Subject")) or "(none)"))
+            if not present:
+                raise Refused("none of those ids is a message in %s" % one_line(source))
+            status, _ = conn.uid("MOVE", ",".join(str(i) for i in present), quoted(target))
+            if status != "OK":
+                raise Refused("the mail server wouldn't move those messages; nothing was moved")
+            # Where the server says what the messages are numbered now, undoing is exact.
+            _, moved = conn.response("COPYUID")
+            new = re.search(rb"\d+ \S+ (\S+)", moved[-1]) if moved and moved[-1] else None
+            out = ["Moved %d to %s:" % (len(present), one_line(target))] + lines
+            back = "inbox" if source.upper() == "INBOX" else next((p for p in ("trash", "archive") if folder_is(conn, p, source)), None)
+            if new and back:
+                out.append("To undo: move ids [%s] with folder %s and to %s." % (uid_list(new.group(1).decode()), quoted(target), back))
+            elif back:
+                out.append("To undo, search folder %s for them and move them to %s." % (quoted(target), back))
+            else:
+                out.append("They came from %s, which this tool can't move a message back to." % one_line(source))
+            if len(present) < len(ids):
+                out.append("(%d of the ids weren't found and were left alone)" % (len(ids) - len(present)))
+            return "\n".join(out)
         finally:
             close(conn)
 
@@ -440,6 +510,42 @@ def day(msg):
         return "date unknown"
 
 
+def special_folder(conn, place):
+    """The server's own folder for the trash or the archive, by the role the server gives
+    it (RFC 6154), since its name differs from provider to provider and by language."""
+    status, data = conn.list()
+    names = {}
+    for item in data if status == "OK" else []:
+        found = re.match(rb'\((?P<flags>[^)]*)\) (?:"[^"]*"|NIL) (?P<name>.+)$', item if isinstance(item, bytes) else b"")
+        if not found:
+            continue
+        name = found.group("name").decode("utf-8", "replace").strip()
+        if name.startswith('"') and name.endswith('"'):
+            name = name[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        for flag in found.group("flags").decode("ascii", "replace").split():
+            names.setdefault(flag.lower(), name)
+    for flag in PLACES[place]:
+        if flag in names:
+            return names[flag]
+    raise Refused("this mail server doesn't say which folder is its %s, so nothing was moved" % place)
+
+
+def folder_is(conn, place, name):
+    try:
+        return special_folder(conn, place).lower() == name.lower()
+    except Refused:
+        return False
+
+
+def uid_list(spec):
+    """A server's "4,7:9" as "4, 7, 8, 9"."""
+    out = []
+    for part in spec.split(","):
+        first, _, last = part.partition(":")
+        out += range(int(first), int(last or first) + 1)
+    return ", ".join(str(i) for i in out[:MAX_MOVE])
+
+
 def newest(conn, ids):
     """ids with the newest message first, by when the server received each.
 
@@ -493,6 +599,8 @@ def call(mail, name, args):
             return mail.read(args), False
         if name == "send":
             return mail.send(args), False
+        if name == "move":
+            return mail.move(args), False
         return "no such tool", True
     except Refused as e:
         return str(e), True
