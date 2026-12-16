@@ -234,6 +234,19 @@ class MailTest(unittest.TestCase):
         self.assertEqual(FakeIMAP.log[-1], ("logout",))  # and no sign-in was tried
         self.assertNotIn(("login", "you@proton.me"), FakeIMAP.log)
 
+    def test_fetch_cert(self):
+        der = mail.ssl.PEM_cert_to_DER_cert(CERT)
+        FakeIMAP.sock = type("Sock", (), {"getpeercert": staticmethod(lambda binary_form=False: der)})
+        path = os.path.join(self.dir.name, "saved.pem")
+        out = io.StringIO()
+        mail.fetch_cert(mail.options(["--proton-bridge", "--tls-cert", path, "--fetch-cert", "--user", "you@proton.me"]), out)
+        self.assertEqual(mail.ssl.PEM_cert_to_DER_cert(open(path).read()), der)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertIn(mail.hashlib.sha256(der).hexdigest(), out.getvalue())
+        self.assertNotIn(("login", "you@proton.me"), FakeIMAP.log)  # it signs in to nothing
+        with self.assertRaises(FileExistsError):  # and never replaces one already trusted
+            mail.fetch_cert(mail.options(["--proton-bridge", "--tls-cert", path, "--fetch-cert", "--user", "you@proton.me"]), out)
+
     def test_send_refuses(self):
         for args, want in [
             (dict(to=["bob@example.org\nBcc: eve@example.net"], subject="s", body="b"), "isn't a plain address"),

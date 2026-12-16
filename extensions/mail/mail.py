@@ -30,8 +30,12 @@ Linux and Windows, offers it on this machine. `--proton-bridge` is its usual add
                "--tls-cert", "/path/to/cert.pem", "--user", "you@proton.me"]
 
 The password is the one Bridge shows for the mailbox, not the Proton account's. Bridge
-makes its own certificate, which no authority vouches for, so `--tls-cert` names the copy
-exported from Bridge's settings and only a server holding that certificate is trusted. It
+makes its own certificate, which no authority vouches for, so `--tls-cert` names a copy
+of it and only a server holding that certificate is trusted. Save the copy once, with
+Bridge running:
+
+    python3 mail.py --proton-bridge --tls-cert /path/to/cert.pem --fetch-cert
+ It
 is not skipped for a local address: any program on the machine can listen on Bridge's
 port, and the sign-in would hand it the password.
 
@@ -43,6 +47,7 @@ import datetime
 import email
 import email.policy
 import email.utils
+import hashlib
 import html.parser
 import imaplib
 import json
@@ -512,6 +517,7 @@ def options(argv):
     p.add_argument("--imap", help="the IMAP server, HOST or HOST:PORT (993 for TLS, any other for STARTTLS; default 993)")
     p.add_argument("--smtp", help="the SMTP server, HOST or HOST:PORT (465 for TLS, any other for STARTTLS; default 465)")
     p.add_argument("--proton-bridge", action="store_true", help="Proton Mail Bridge on this machine: 127.0.0.1:1143 and 127.0.0.1:1025. Needs --tls-cert")
+    p.add_argument("--fetch-cert", action="store_true", help="save the certificate the IMAP server shows now to the --tls-cert file, print its fingerprint, and stop")
     p.add_argument("--tls-cert", help="trust only a server holding this certificate (a PEM file), for one no authority vouches for")
     p.add_argument("--user", required=True, help="the name to sign in with, usually the address")
     p.add_argument("--from", dest="sender", help="the address mail is sent from; default: --user")
@@ -520,12 +526,48 @@ def options(argv):
     opts = p.parse_args(argv)
     if opts.proton_bridge:
         if not opts.tls_cert:
-            p.error("--proton-bridge needs --tls-cert: the certificate exported from Bridge's settings")
+            p.error("--proton-bridge needs --tls-cert: Bridge's certificate, saved once with --fetch-cert or exported from its settings")
         opts.imap, opts.smtp = opts.imap or BRIDGE_IMAP, opts.smtp or BRIDGE_SMTP
     if not opts.imap or not opts.smtp:
         p.error("name the servers with --imap and --smtp, or use --proton-bridge")
     return opts
 
 
+def fetch_cert(opts, out):
+    """Saves the certificate the IMAP server shows, for --tls-cert to trust from then on.
+
+    This is the one moment the server is taken at its word, so it is a step the owner runs
+    by hand, once, and it signs in to nothing. The fingerprint is printed to compare with
+    what the server's own program shows, where it shows one."""
+    host, port = host_port(opts.imap, 993)
+    anyone = ssl.create_default_context()
+    anyone.check_hostname, anyone.verify_mode = False, ssl.CERT_NONE
+    if port == 993:
+        conn = imaplib.IMAP4_SSL(host, port, ssl_context=anyone, timeout=TIMEOUT)
+    else:
+        conn = imaplib.IMAP4(host, port, timeout=TIMEOUT)
+        conn.starttls(ssl_context=anyone)
+    try:
+        der = conn.sock.getpeercert(binary_form=True)
+    finally:
+        close(conn)
+    fd = os.open(opts.tls_cert, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(ssl.DER_cert_to_PEM_cert(der))
+    print("Saved the certificate %s:%d shows to %s" % (host, port, opts.tls_cert), file=out)
+    print("SHA-256 fingerprint: %s" % hashlib.sha256(der).hexdigest(), file=out)
+
+
 if __name__ == "__main__":
-    serve(Mail(options(sys.argv[1:])), sys.stdin, sys.stdout)
+    opts = options(sys.argv[1:])
+    if opts.fetch_cert:
+        if not opts.tls_cert:
+            sys.exit("--fetch-cert needs --tls-cert: the file to save to")
+        try:
+            fetch_cert(opts, sys.stdout)
+        except FileExistsError:
+            sys.exit("%s is already there; delete it first if the server's certificate really changed" % opts.tls_cert)
+        except (OSError, ssl.SSLError, imaplib.IMAP4.error):
+            sys.exit("the mail server couldn't be reached")
+        sys.exit(0)
+    serve(Mail(opts), sys.stdin, sys.stdout)
