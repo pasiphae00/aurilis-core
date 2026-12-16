@@ -46,8 +46,9 @@ owner, then the surfaces.
 Each of these is an extension unless it turns out to need the engine's tables.
 
 - Mail is built (`extensions/mail`: search, read, send with approval, over IMAP and SMTP)
-  and tested against stand-ins for the servers and on one real mailbox. Still to do: drafts, attachments, folders other than by name, marking as
-  read, and a copy in Sent for providers that don't keep one.
+  and tested against stand-ins for the servers and on one real mailbox. Still to do:
+  drafts, attachments, folders other than by name, marking as read, and a copy in Sent
+  for providers that don't keep one.
 - **Mail, further.** Triage: each new message sorted by a small model (RFC 0013), the
   important ones raised as an alert, the rest kept for the brief. Follow-ups: a list of
   replies the owner owes and replies they are waiting for, rebuilt from the inbox and the
