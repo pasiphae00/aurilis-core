@@ -245,7 +245,7 @@ func TestMailExtension(t *testing.T) {
 		Dir:     home, Timeout: 10 * time.Second,
 		Tools: map[string]Trust{"search": {Private: true}, "read": {Private: true}},
 	})
-	if len(tools) != 4 {
+	if len(tools) != 5 {
 		t.Fatalf("tools = %v", tools)
 	}
 	if s := tools["mail_search"]; s.Acts || !s.Private || s.Approval != tool.Never || !s.Untrusted {

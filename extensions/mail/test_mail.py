@@ -67,6 +67,9 @@ class FakeIMAP:
         FakeIMAP.log.append(("select", folder, readonly))
         return ("OK", [b"3"]) if folder in ('"INBOX"', '"Papelera"', '"Todos"') else ("NO", [b"no such mailbox"])
 
+    def status(self, folder, what):
+        return "OK", [b'"INBOX" (UIDNEXT %d UIDVALIDITY 77)' % (max(self.box) + 1)]
+
     def capability(self):
         return "OK", [" ".join(self.capabilities).encode()]
 
@@ -84,6 +87,10 @@ class FakeIMAP:
         if command == "MOVE":
             self.moved = True
             return "OK", [b"Done"]
+        if command == "SEARCH" and args[0] == "UID":
+            # As a real server does: a range past the end still names the last message.
+            low = int(args[1].split(":")[0])
+            return "OK", [b" ".join(str(u).encode() for u in sorted(self.box) if u >= low or u == max(self.box))]
         if command == "SEARCH":
             return "OK", [b" ".join(str(u).encode() for u in sorted(self.box))]
         ids = [int(i) for i in args[0].split(",")]
@@ -305,6 +312,21 @@ class MailTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             mail.options(["--imap", "i", "--smtp", "s", "--user", "u", "--delete-means", "forever"])
 
+    def test_new(self):
+        text, err = self.call("new")
+        self.assertEqual((err, json.loads(text)), (False, {"cursor": "77:10", "items": []}))  # nothing already there is new
+        text, err = self.call("new", cursor="77:10")
+        self.assertEqual(json.loads(text), {"cursor": "77:10", "items": []})
+        FakeIMAP.box[12] = (b"", message('"Ann at Example" <Promo@Shop.Example.com>', "Sale!", "50% off\n"))
+        text, err = self.call("new", cursor="77:10")
+        self.assertFalse(err, text)
+        # The address the mail came from, not the name shown beside it.
+        self.assertEqual(json.loads(text), {"cursor": "77:13", "items": [{"id": 12, "from": "promo@shop.example.com", "subject": "Sale!", "date": "2026-12-08 09:30"}]})
+        self.assertEqual(json.loads(self.call("new", cursor="77:13")[0])["items"], [])
+        # A mailbox the server renumbered starts again from now.
+        self.assertEqual(json.loads(self.call("new", cursor="5:2")[0]), {"cursor": "77:13", "items": []})
+        self.assertIn(("select", '"INBOX"', True), FakeIMAP.log)
+
     def test_move_refuses(self):
         for args, want in [
             (dict(ids=[], to="delete"), "between 1 and 100"),
@@ -361,7 +383,7 @@ class MailTest(unittest.TestCase):
         mail.serve(self.mail, lines, out)
         replies = [json.loads(l) for l in out.getvalue().splitlines()]
         self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4])
-        self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]], ["search", "read", "send", "move"])
+        self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]], ["search", "read", "send", "move", "new"])
         self.assertFalse(replies[2]["result"]["isError"])
         self.assertIn("Thursday at one?", replies[2]["result"]["content"][0]["text"])
         self.assertEqual(replies[3]["error"]["code"], -32601)

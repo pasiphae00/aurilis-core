@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	"github.com/pasiphae00/aurilis-core/internal/module/modes"
 	"github.com/pasiphae00/aurilis-core/internal/module/notes"
 	"github.com/pasiphae00/aurilis-core/internal/module/reminders"
+	"github.com/pasiphae00/aurilis-core/internal/module/standing"
 	"github.com/pasiphae00/aurilis-core/internal/route"
 	"github.com/pasiphae00/aurilis-core/internal/sched"
 	"github.com/pasiphae00/aurilis-core/internal/secret"
@@ -52,6 +54,7 @@ type Daemon struct {
 	started time.Time
 	web     *web.Server // nil when the web surface is off
 	exts    []*extension.Host
+	polls   []poll // extension tools the daemon asks for what is new (RFC 0015)
 	secrets *secret.Store
 	records map[string]module.Records // what modules keep, by kind
 }
@@ -128,7 +131,20 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 	if err != nil {
 		return nil, err
 	}
-	mods = append(mods, n, r, modes.New(d.router, format))
+	st, engine, err := standing.New(ctx, standing.Deps{
+		DB: db, Now: time.Now, Format: format, Allowed: d.standingAllowed,
+		Tool: func(name string) (tool.Tool, bool) {
+			if d.tools == nil {
+				return tool.Tool{}, false
+			}
+			return d.tools.Get(name)
+		},
+		Tell: func(ctx context.Context, text string) error { return d.announce(ctx, "notice", text) },
+	})
+	if err != nil {
+		return nil, err
+	}
+	mods = append(mods, n, r, st, modes.New(d.router, format))
 
 	var tools []tool.Tool
 	var jobs []sched.Job
@@ -190,6 +206,19 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 		}
 		return err
 	}})
+	for _, p := range d.polls {
+		jobs = append(jobs, sched.Job{Name: "new " + p.source, Every: p.every, Run: func(ctx context.Context) error {
+			return engine.Poll(ctx, p.source, func(ctx context.Context, cursor string) (string, error) {
+				in, _ := json.Marshal(map[string]string{"cursor": cursor})
+				out, err := p.tool.Run(ctx, in, tool.Call{Turn: tool.Task, Now: time.Now()})
+				if err != nil {
+					return "", err
+				}
+				text, _ := out.(string)
+				return text, nil
+			})
+		}})
+	}
 	d.sched = sched.New(log, jobs...)
 	if h := cfg.HTTP; h.Listen != "" {
 		devices, err := web.NewDevices(ctx, db, time.Now)

@@ -12,6 +12,7 @@ import (
 	"github.com/pasiphae00/aurilis-core/internal/config"
 	"github.com/pasiphae00/aurilis-core/internal/control"
 	"github.com/pasiphae00/aurilis-core/internal/extension"
+	"github.com/pasiphae00/aurilis-core/internal/module/standing"
 	"github.com/pasiphae00/aurilis-core/internal/tool"
 )
 
@@ -53,10 +54,48 @@ func (d *Daemon) startExtensions(ctx context.Context, builtin []tool.Tool) ([]to
 		}
 		for _, t := range tools {
 			taken[t.Name] = true
+			// The tool that reports what is new is the daemon's to call, on a timer
+			// (RFC 0015). The model is never offered it.
+			if e.Poll != "" && t.Name == name+"_"+e.Poll {
+				every := e.PollEvery.D()
+				if every == 0 {
+					every = 2 * time.Minute
+				}
+				d.polls = append(d.polls, poll{source: name, every: every, tool: t})
+				continue
+			}
+			out = append(out, t)
 		}
-		out = append(out, tools...)
+		if e.Poll != "" && (len(d.polls) == 0 || d.polls[len(d.polls)-1].source != name) {
+			d.log.Error("daemon: the extension has no tool with the name its `poll` setting gives; nothing is polled", "extension", name, "poll", e.Poll)
+		}
 	}
 	return out, nil
+}
+
+// poll is one extension's tool for reporting what is new, and how often to ask.
+type poll struct {
+	source string
+	every  time.Duration
+	tool   tool.Tool
+}
+
+// standingAllowed is the tools the configuration lets a standing instruction call, by the
+// extension that reports the items. Only an extension that is polled has any.
+func (d *Daemon) standingAllowed() map[string][]standing.Allowed {
+	out := map[string][]standing.Allowed{}
+	for name, e := range d.cfg.Extensions {
+		if e.Poll == "" {
+			continue
+		}
+		for t, trust := range e.Tools {
+			if trust.Standing != "" {
+				out[name] = append(out[name], standing.Allowed{Tool: name + "_" + t, Field: trust.Standing})
+			}
+		}
+		sort.Slice(out[name], func(i, j int) bool { return out[name][i].Tool < out[name][j].Tool })
+	}
+	return out
 }
 
 func (d *Daemon) stopExtensions() {

@@ -2,7 +2,8 @@
 
 Status: accepted
 
-Nothing here is built yet; "Not built" gives the order.
+Built: polling, and instructions that match a sender and make one call (`internal/module/
+standing`). "Not built" lists the rest.
 
 "From now on, put promotional mail from this shop in the trash." The owner says it once
 and expects it to keep happening, without being asked each time and without being there.
@@ -36,10 +37,13 @@ A standing instruction is a record the owner approved, with three parts:
 ## What it may do
 
 4. The action MUST be one the owner's configuration marks as safe to repeat unattended:
-   `standing = true` on the tool. An extension can't say this of itself (RFC 0011).
+   `standing` on the tool, naming the input field that takes the item. An extension
+   can't say this of itself (RFC 0011).
 5. A tool that reaches other people (sends, replies, forwards, pays, publishes) MUST NOT
-   be given `standing`. The daemon refuses the configuration. An instruction that wants
-   to reply to someone ends in an ordinary approval instead.
+   be given `standing`. The daemon can't tell what an extension's tool does, so this
+   rests on the owner's configuration: the shipped example gives it to `move` alone and
+   says why. An instruction that wants to reply to someone ends in an ordinary approval
+   instead.
 6. A tool marked `standing` SHOULD be one whose effect can be undone. The shipped mail
    extension has no way to remove a message for good, so no instruction can. What
    "delete" does is the owner's setting in the extension, not a choice the instruction
@@ -108,16 +112,13 @@ sometimes be wrong, and sometimes be lied to.
 
 ## Not built
 
-All of it. In order:
-
-1. Polling (rules 11 to 14), with the mail extension's `new` tool, and the job in
-   `aurilis status`.
-2. The record, its approval (rules 1 to 3), and code-only conditions: an instruction
-   that matches a sender and moves the message. No model call yet.
-3. Telling instead of acting (rule 21).
-4. The question (rules 8 to 10) and its rehearsal (rules 19 and 20), which need tiers
-   (RFC 0013).
-5. The log, the pause, and the brief (rules 15 to 18).
+1. Telling instead of acting (rule 21).
+2. The question (rules 8 to 10) and its rehearsal (rules 19 and 20), which need tiers
+   (RFC 0013). Until then an instruction matches on the sender alone.
+3. Other conditions checked by code: a header, the subject.
+4. Pausing and resuming by the owner (rule 3): an instruction can be listed and
+   stopped, and pauses itself (rules 16 and 17), but can't yet be resumed.
+5. The brief (rule 15); the record itself is kept and shown.
 
 ## Open
 

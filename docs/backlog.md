@@ -49,10 +49,11 @@ Each of these is an extension unless it turns out to need the engine's tables.
   and tested against stand-ins for the servers and on one real mailbox. Still to do:
   drafts, attachments, folders other than by name, marking as read, and a copy in Sent
   for providers that don't keep one.
-- **Standing instructions** (RFC 0015). "From now on, delete this shop's promotions":
-  said once, approved once, then done by code as mail arrives, with a record and an
-  undo. Mail can now be archived or deleted when asked; nothing yet watches for new mail
-  or acts without being asked.
+- **Standing instructions** (RFC 0015). "From now on, delete this shop's mail": said
+  once, approved once, then done by code as mail arrives, with a record. Built for a
+  sender match. Still to do (RFC 0015, "Not built"): a question a small model answers
+  ("is this promotional?") with its rehearsal, telling the owner instead of acting, and
+  resuming a paused instruction.
 - **Mail, further.** Triage: each new message sorted by a small model (RFC 0013), the
   important ones raised as an alert, the rest kept for the brief. Follow-ups: a list of
   replies the owner owes and replies they are waiting for, rebuilt from the inbox and the

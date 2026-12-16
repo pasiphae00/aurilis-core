@@ -112,6 +112,10 @@ type Extension struct {
 	// Secrets names the saved credentials (RFC 0012) the program is given. It gets no others.
 	Secrets []string `toml:"secrets"`
 	Timeout Duration `toml:"timeout"` // for one call; 60s if not set
+	// Poll names the extension's tool that reports what is new (RFC 0015). The daemon calls
+	// it every PollEvery; it is not offered to the model. Empty: nothing is polled.
+	Poll      string   `toml:"poll"`
+	PollEvery Duration `toml:"poll_every"` // 2m if not set; at least 30s
 	// Tools is the owner's word on a tool, by the extension's own name for it. A tool not
 	// listed is treated as strictly as a tool can be.
 	Tools map[string]ExtensionTool `toml:"tools"`
@@ -124,6 +128,10 @@ type ExtensionTool struct {
 	Private   *bool  `toml:"private"`    // its output may hold your private data; default true
 	OwnerOnly bool   `toml:"owner_only"` // usable only when you ask directly; default false
 	Approval  string `toml:"approval"`   // "always" (default), "when_private" or "never"
+	// Standing lets a standing instruction (RFC 0015) call this tool unattended, once the
+	// owner has approved the instruction. Its value is the field of the tool's input that
+	// names the item being acted on. Empty (default): no instruction may call the tool.
+	Standing string `toml:"standing"`
 }
 
 // DoesAct reports whether the tool is treated as acting on the world.
@@ -309,6 +317,7 @@ func (c Config) Validate() error {
 var (
 	extensionName = regexp.MustCompile(`^[a-z][a-z0-9]{0,19}$`)
 	envName       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	toolName      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 )
 
 func (e Extension) validate(name string) error {
@@ -335,7 +344,23 @@ func (e Extension) validate(name string) error {
 			return fmt.Errorf("%s secrets holds names of saved credentials, and %q isn't one", at, v)
 		}
 	}
+	switch {
+	case e.Poll != "" && !toolName.MatchString(e.Poll):
+		return fmt.Errorf("%s poll is the name of one of the extension's tools", at)
+	case e.PollEvery != 0 && e.PollEvery.D() < 30*time.Second:
+		return fmt.Errorf("%s poll_every must be at least 30s", at)
+	case e.PollEvery != 0 && e.Poll == "":
+		return fmt.Errorf("%s poll_every needs poll: the tool to ask", at)
+	}
 	for tool, t := range e.Tools {
+		if t.Standing != "" {
+			if !toolName.MatchString(t.Standing) {
+				return fmt.Errorf("%s tool %q: standing is the name of the input field that takes the item, like \"ids\"", at, tool)
+			}
+			if e.Poll == "" {
+				return fmt.Errorf("%s tool %q: standing needs poll on the extension, or nothing ever arrives for an instruction to act on", at, tool)
+			}
+		}
 		switch t.Approval {
 		case "", "always", "when_private":
 		case "never":

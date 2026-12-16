@@ -81,5 +81,6 @@ only a server that holds it; a local address is not a reason to skip that.
   things for later (a memory, a task list) can only be `always` or `never` today.
 - Evidence. An extension tool that reads is `Lookup`; none can be marked `Live`, so the
   fact guard doesn't count one as a look at the world.
-- Jobs and events. An extension can't start a turn; only modules can.
+- Jobs and events. An extension can't start a turn; only modules can. It can be asked
+  on a timer what is new, for standing instructions (RFC 0015), which involve no turn.
 - Remote extensions (the protocol over HTTP).

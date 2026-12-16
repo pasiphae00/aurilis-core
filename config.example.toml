@@ -151,6 +151,11 @@ show_codes = true           # show approval codes to clients of the socket. Set 
 # pass_env = ["JOTTER_REGION"]    # variables of the daemon's own environment to hand it.
 #                                 # It gets no others, and never the model provider's key.
 # timeout = "60s"                 # how long one call may take. Default 60s.
+# poll = "new"                    # the name of a tool of the extension's that reports what
+#                                 # is new. The daemon calls it on a timer, so that
+#                                 # standing instructions (below) have something to act
+#                                 # on; the assistant is never offered it. Default: none.
+# poll_every = "2m"               # how often to ask. Default 2m; at least 30s.
 #
 # [extensions.jotter.tools.read]  # relax one tool, by the extension's own name for it
 # acts = false                    # it only reads. Default true: it reaches the outside
@@ -164,6 +169,10 @@ show_codes = true           # show approval codes to clients of the socket. Set 
 #                                 #   "never"         run without asking
 # owner_only = false              # true: usable only in reply to a message you typed,
 #                                 # never from an event or a scheduled task. Default false.
+# standing = "id"                 # let a standing instruction call this tool by itself.
+#                                 # The value is the name of the tool's input field that
+#                                 # takes the item being acted on. Default: not allowed.
+#                                 # See "Standing instructions" below before setting it.
 
 
 # ---------------------------------------------------------------------------------------
@@ -226,6 +235,37 @@ show_codes = true           # show approval codes to clients of the socket. Set 
 #
 # [extensions.mail.tools.move]
 # approval = "never"
+
+
+# ---------------------------------------------------------------------------------------
+# Standing instructions: "from now on, delete this shop's promotions" (RFC 0015)
+#
+# You say it once in the chat and approve it once. From then on the daemon does it by
+# itself as mail arrives: no question each time, and no model reads the message. It
+# matches on the address the mail really came from.
+#
+# Nothing does this unless you allow it, with two settings:
+#
+#   1. `poll` on the extension, so the daemon hears about new mail.
+#   2. `standing` on each tool an instruction may call. Only give it to a tool whose
+#      effect you can undo and that reaches nobody else. `move` qualifies: it never
+#      removes a message for good. `send` does not, and must never be given it.
+#
+# An instruction acts only on what arrives after you approve it. One that acts more than
+# 30 times in an hour pauses itself and tells you.
+#
+#   aurilis records instructions             # what is set up; delete one to stop it
+#   aurilis records actions                  # what they have done
+# ---------------------------------------------------------------------------------------
+
+# [extensions.mail]
+# command = [...]                 # as above
+# secrets = ["mail_password"]
+# poll = "new"                    # mail.py's tool for what has arrived
+# poll_every = "2m"
+#
+# [extensions.mail.tools.move]
+# standing = "ids"                # `ids` is the field of `move` that takes the message
 
 
 # ---------------------------------------------------------------------------------------

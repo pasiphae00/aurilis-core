@@ -106,7 +106,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("after the switch: model %q, %d messages carried", last.Model, len(last.Messages))
 	}
 
-	if got := run("status"); !regexp.MustCompile(`approvals +0 waiting`).MatchString(got) || !strings.Contains(got, "reminders ok") || !regexp.MustCompile(`tools +8\n`).MatchString(got) {
+	if got := run("status"); !regexp.MustCompile(`approvals +0 waiting`).MatchString(got) || !strings.Contains(got, "reminders ok") || !regexp.MustCompile(`tools +12\n`).MatchString(got) {
 		t.Errorf("status = %q", got)
 	}
 	if got := run("approvals"); got != "Nothing is waiting for approval.\n" {

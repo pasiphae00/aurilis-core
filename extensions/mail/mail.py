@@ -127,6 +127,16 @@ TOOLS = [
             "required": ["ids", "to"],
         },
     },
+    {
+        "name": "new",
+        "description": "For the daemon, not the conversation: what has arrived in the inbox since a cursor. Answers with a JSON object, {\"cursor\": ..., \"items\": [{\"id\", \"from\", \"subject\", \"date\"}]}. With no cursor it answers with the cursor for now and no items.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cursor": {"type": "string", "description": "The cursor the last answer gave. Empty the first time."},
+            },
+        },
+    },
 ]
 
 
@@ -421,6 +431,52 @@ class Mail:
         finally:
             close(conn)
 
+    def new(self, args):
+        """What arrived since the cursor, as JSON for the daemon (RFC 0015).
+
+        The cursor is the mailbox's own count of what it has numbered so far. A server
+        numbers each arrival higher than the last, whatever order it numbered old mail in,
+        so "numbered since then" is "arrived since then"."""
+        conn = self.mailbox("INBOX")
+        try:
+            status, data = conn.status(quoted("INBOX"), "(UIDNEXT UIDVALIDITY)")
+            said = data[0] if status == "OK" and data and isinstance(data[0], bytes) else b""
+            nxt, validity = re.search(rb"UIDNEXT (\d+)", said), re.search(rb"UIDVALIDITY (\d+)", said)
+            if not nxt or not validity:
+                raise Refused("the mail server didn't say where the inbox is up to")
+            validity, nxt = validity.group(1).decode(), int(nxt.group(1))
+            seen = re.match(r"^(\d+):(\d+)$", str(args.get("cursor") or ""))
+            # No cursor, or one from a mailbox the server has since renumbered: start from
+            # now. Nothing that was already there is reported as new.
+            if not seen or seen.group(1) != validity:
+                return json.dumps({"cursor": "%s:%d" % (validity, nxt), "items": []})
+            since = int(seen.group(2))
+            if nxt <= since:
+                return json.dumps({"cursor": "%s:%d" % (validity, since), "items": []})
+            status, data = conn.uid("SEARCH", "UID", "%d:%d" % (since, nxt))
+            ids = sorted(i for i in (int(x) for x in (data[0] or b"").split()) if i >= since) if status == "OK" else []
+            more = len(ids) > MAX_RESULTS
+            ids = ids[:MAX_RESULTS]
+            items = []
+            if ids:
+                status, data = conn.uid("FETCH", ",".join(str(i) for i in ids), "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+                found = {}
+                for meta, raw in fetched(data) if status == "OK" else []:
+                    uid = re.search(rb"UID (\d+)", meta)
+                    if not uid:
+                        continue
+                    msg = email.message_from_bytes(raw, policy=email.policy.default)
+                    _, address = email.utils.parseaddr(one_line(header(msg, "From")))
+                    found[int(uid.group(1))] = {
+                        "id": int(uid.group(1)), "from": address.lower(),
+                        "subject": one_line(header(msg, "Subject"))[:200], "date": day(msg),
+                    }
+                items = [found[i] for i in ids if i in found]
+            # When there was more than one answer holds, the next one carries on from here.
+            return json.dumps({"cursor": "%s:%d" % (validity, ids[-1] + 1 if more else nxt), "items": items})
+        finally:
+            close(conn)
+
     def fetch(self, conn, uid):
         status, data = conn.uid("FETCH", str(int(uid)), "(BODY.PEEK[]<0.%d>)" % MAX_FETCH)
         parts = fetched(data) if status == "OK" else []
@@ -606,6 +662,8 @@ def call(mail, name, args):
             return mail.send(args), False
         if name == "move":
             return mail.move(args), False
+        if name == "new":
+            return mail.new(args), False
         return "no such tool", True
     except Refused as e:
         return str(e), True
