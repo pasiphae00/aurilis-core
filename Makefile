@@ -1,6 +1,6 @@
 # Aurilis. `make` builds, `make check` is what must pass before a commit.
 
-.PHONY: build check test fmt dev dash dist install clean
+.PHONY: build check test fmt dev dev-dash dash dist install clean
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
@@ -23,6 +23,10 @@ dev:
 # The macOS app. Needs the Swift toolchain (Command Line Tools is enough).
 dash:
 	cd apps/dash && swift run -q kitcheck && swift build -c release
+
+# Installs the macOS app and opens it on the development daemon in .dev/, not on your own.
+dev-dash:
+	AURILIS_HOME="$(CURDIR)/.dev" apps/dash/scripts/install.sh
 
 # Tarballs for a Linux server: binaries, the unit, the installer and the examples.
 dist:

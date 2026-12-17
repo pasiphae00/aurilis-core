@@ -39,13 +39,21 @@ whole conversation.
 
 ## The web pages
 
-    dev/aurilis-web link laptop     # prints a one-time sign-in link
-    dev/aurilis-web serve           # then open the link: http://127.0.0.1:8788/...
+    dev/aurilis-web serve           # leave it running: http://127.0.0.1:8788
+    dev/aurilis-web link laptop     # in another terminal: a one-time sign-in link to open
 
 This runs the pages as their own program, a client of the development daemon over its
 control socket. It is also the example of how to build a surface: `internal/web` uses only
 `control.Remote`, and `aurilis history` and `aurilis records` show the same data from the
 command line.
+
+## The Mac app
+
+    make dev-dash       # builds, installs to ~/Applications, opens it on the .dev daemon
+
+It lives in the menu bar (a moon) and has no window or Dock icon. Opened any other way,
+the app talks to your own daemon in `~/.aurilis`, not this one. System notifications come
+only from the installed app, never from the build folder.
 
 ## Trying mail
 
