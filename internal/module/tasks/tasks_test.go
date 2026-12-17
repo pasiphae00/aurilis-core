@@ -199,14 +199,16 @@ func TestSchedules(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		`{"name":"x","text":"y"}`:                                   "say when it runs",
-		`{"name":"x","text":"y","at":"7:30"}`:                       "HH:MM",
-		`{"name":"x","text":"y","at":"07:30","every_minutes":60}`:   "not both",
-		`{"name":"x","text":"y","every_minutes":5}`:                 "between 15",
-		`{"name":"x","text":"y","at":"07:30","days":["funday"]}`:    "mon tue wed",
-		`{"name":"x","text":"y","every_minutes":60,"days":["mon"]}`: "days goes with at",
-		`{"name":"x","text":"y","at":"07:30","alert":"loud"}`:       "info, notify, urgent",
-		`{"name":"","text":"y","at":"07:30"}`:                       "name must be",
+		`{"name":"x","text":"y"}`:                                     "say when it runs",
+		`{"name":"x","text":"y","at":"7:30"}`:                         "HH:MM",
+		`{"name":"x","text":"y","at":"07:30","every_minutes":60}`:     "not both",
+		`{"name":"x","text":"y","every_minutes":5}`:                   "say when it stops",
+		`{"name":"x","text":"y","every_minutes":1,"for_minutes":90}`:  "at most 60 runs",
+		`{"name":"x","text":"y","every_minutes":30,"for_minutes":10}`: "never run",
+		`{"name":"x","text":"y","at":"07:30","days":["funday"]}`:      "mon tue wed",
+		`{"name":"x","text":"y","every_minutes":60,"days":["mon"]}`:   "days goes with at",
+		`{"name":"x","text":"y","at":"07:30","alert":"loud"}`:         "info, notify, urgent",
+		`{"name":"","text":"y","at":"07:30"}`:                         "name must be",
 	} {
 		w := newWorld(t)
 		if _, err := w.run("task_create", in); err == nil || !strings.Contains(err.Error(), want) {
@@ -283,5 +285,64 @@ func TestOnlyTheOwnerSetsOneUp(t *testing.T) {
 	}
 	if !w.tools["task_pause"].OwnerOnly {
 		t.Error("task_pause can be called outside the owner's turn")
+	}
+}
+
+// "For the next 30 minutes, every minute": the task stops by itself, and nobody has to
+// remember to pause it.
+func TestATaskGivenAnEndStopsByItself(t *testing.T) {
+	w := newWorld(t)
+	in := `{"name":"price","text":"Say the price.","every_minutes":1,"for_minutes":3}`
+	said, _ := w.tools["task_create"].Summarize(json.RawMessage(in))
+	if !strings.Contains(said, "every 1 minutes") || !strings.Contains(said, "It stops by itself 3 minutes after you approve it.") {
+		t.Fatalf("summary = %q", said)
+	}
+	if _, err := w.run("task_create", in); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.records(); !strings.Contains(got, "stops at Tue 2026-12-08 06:03") {
+		t.Fatalf("records = %q", got)
+	}
+	start := w.now
+	// The scheduler looks every 30 seconds, and a little late each time.
+	for s := 20; s <= 600; s += 30 {
+		w.now = start.Add(time.Duration(s) * time.Second)
+		w.tick()
+	}
+	if len(w.ran) != 3 || len(w.sent) != 3 {
+		t.Fatalf("ran %d times and sent %d, want 3 of each", len(w.ran), len(w.sent))
+	}
+	if strings.Contains(w.sent[1].text, "last run") || !strings.HasSuffix(w.sent[2].text, "That was this task's last run. It has stopped.") {
+		t.Errorf("sent = %+v", w.sent)
+	}
+	if got := w.records(); got != "" {
+		t.Errorf("a finished task is still listed: %q", got)
+	}
+
+	// After a number of runs.
+	w = newWorld(t)
+	if _, err := w.run("task_create", `{"name":"brief","text":"x","at":"07:30","runs":2}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.records(); !strings.Contains(got, "stops after 2 runs more") {
+		t.Fatalf("records = %q", got)
+	}
+	for d := 0; d < 5; d++ {
+		w.now = time.Date(2026, 12, 8+d, 7, 31, 0, 0, w.loc)
+		w.tick()
+	}
+	if len(w.ran) != 2 {
+		t.Fatalf("ran %d times, want 2", len(w.ran))
+	}
+
+	// Its end passed while the machine was off: it goes without a stale run.
+	w = newWorld(t)
+	if _, err := w.run("task_create", `{"name":"p","text":"x","every_minutes":15,"for_minutes":60}`); err != nil {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(9 * time.Hour)
+	w.tick()
+	if len(w.ran) != 0 || w.records() != "" {
+		t.Fatalf("ran %d times after its end; records %q", len(w.ran), w.records())
 	}
 }

@@ -57,6 +57,16 @@ and the level its reports go at.
    owner's own acts from a surface and ask for nothing (RFC 0007, rule 9a).
 10. Code decides when a task runs. It runs at a time of day in the owner's timezone, on
     every day or on named days of the week, or on an interval of at least 15 minutes.
+10a. A task MAY be given an end when it is made: a length of time counted from the
+    approval, a number of runs, or both, in which case the first to come ends it. The
+    approval says when it stops, or that it runs until the owner stops it. Code ends it:
+    after the last run its end allows, or without a run if its end passed while the
+    daemon wasn't running. The last report says it was the last. Nobody has to pause a
+    task that was asked for "for the next hour", and nothing is set up to stop it.
+10b. A task with an end MAY run more often than rule 10 allows, as often as every
+    minute, if it can make no more than 60 runs in all.
+10c. A task's next run is counted from when this one was due, not from when it
+    happened, so a task on an interval keeps its pace.
 11. A run is a turn of its own (`agent.Task`), outside the owner's conversation and with
     no memory of it. It counts as holding private data and text from outside, so every
     tool that asks under those marks asks: a task can look, and can't act without the
@@ -83,7 +93,8 @@ and the level its reports go at.
 ## What this costs
 
 Each run is a model turn with the full set of tools. A task on a 15-minute interval is 96
-turns a day whether or not anything changed. The approval says a run costs what a turn
+turns a day whether or not anything changed. A task that runs more often has an end and a
+ceiling on its runs (rule 10b). The approval says a run costs what a turn
 costs; it doesn't yet say how much (see "Not built").
 
 ## Not built

@@ -75,7 +75,7 @@ Each of these is an extension unless it turns out to need the engine's tables.
   conflicts and can be copied to the calendar without attendees, so nothing goes back to
   the organiser.
 - **Scheduled tasks and alerts** (RFC 0016) are built: a task at a time of day or on an
-  interval, approved once, each run a turn of its own that says nothing when there is
+  interval, for good or until an end it stops at by itself, approved once, each run a turn of its own that says nothing when there is
   nothing to say; three alert levels, quiet hours, and urgent messages that repeat until
   acknowledged. Still to do (RFC 0016, "Not built"): a task woken by something arriving,
   a cheaper first look before a full turn, a cost estimate in the approval, running only

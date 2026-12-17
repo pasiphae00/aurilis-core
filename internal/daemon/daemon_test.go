@@ -182,7 +182,7 @@ func TestEndToEnd(t *testing.T) {
 	script.On("owner", llmtest.Call("task_create", map[string]any{"name": "brief", "text": "Say what needs me.", "every_minutes": 15, "alert": "urgent"}), llmtest.Say("Asked."))
 	asked := run("chat", "brief me every 15 minutes")
 	code := regexp.MustCompile(`code ([A-Z0-9]{4})`).FindStringSubmatch(asked)
-	if code == nil || !strings.Contains(asked, `A scheduled task, run from now on without asking again:`) || !strings.Contains(asked, "Say what needs me.") || !strings.Contains(asked, "again until you acknowledge it") {
+	if code == nil || !strings.Contains(asked, `A scheduled task, run without asking again:`) || !strings.Contains(asked, "It runs until you stop it.") || !strings.Contains(asked, "Say what needs me.") || !strings.Contains(asked, "again until you acknowledge it") {
 		t.Fatalf("setting up a task didn't ask, or didn't say what it is:\n%s", asked)
 	}
 	script.On("approval", llmtest.Say("Set up."))

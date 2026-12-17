@@ -111,7 +111,8 @@ repeats = 6                 # how many times it is said in all, if never acknowl
 # There is nothing to configure. You ask for one in the chat and approve it once; the
 # approval shows the exact instructions, when it runs, and how you'll be told. It can run
 # at a time of day (every day, or on the days you name), or every so many minutes (15 at
-# the least).
+# the least). Ask for it "for the next hour" or "the next three mornings" and it stops by
+# itself; one that stops by itself may run as often as every minute, up to 60 runs in all.
 #
 # Each run is a turn of the model with your tools, separate from your conversation, and
 # costs what a turn costs. A run with nothing to report says nothing. Anything a run

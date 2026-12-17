@@ -28,7 +28,12 @@ const (
 	maxTasks    = 20
 	maxText     = 2000
 	maxName     = 60
-	minEvery    = 15              // minutes between runs of a task on an interval
+	minEvery    = 15              // minutes between runs of a task with no end
+	minBounded  = 1               // minutes between runs of a task that ends by itself
+	maxShort    = 60              // runs a task may make in all at less than minEvery apart
+	maxFor      = 366 * 24 * 60   // minutes a task may be told to last
+	maxRuns     = 1000            // runs a task may be told to stop after
+	endGrace    = 2 * time.Minute // how late past its end a task's last run may start
 	maxEvery    = 7 * 24 * 60     // minutes
 	maxFailures = 3               // runs that fail in a row before a task pauses itself
 	runTime     = 5 * time.Minute // how long one run may take
@@ -59,6 +64,11 @@ CREATE TABLE task_runs (
   outcome TEXT NOT NULL
 );
 CREATE INDEX task_runs_task ON task_runs(task_id, id);`,
+	// A task may end by itself: at a time, after a number of runs, or whichever is first.
+	// One that has ended is kept as deleted, with why it went.
+	`ALTER TABLE tasks ADD COLUMN ends_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN max_runs INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN ran INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Outcome is what one run produced.
@@ -88,7 +98,9 @@ type createIn struct {
 	Text         string   `json:"text" jsonschema:"description=What to do on each run\\, written as instructions to yourself\\, complete enough to follow with no memory of this conversation: what to look at\\, with which tools\\, and what to report. The owner reads this exact text before approving."`
 	At           string   `json:"at,omitempty" jsonschema:"description=A time of day in the owner's timezone\\, as HH:MM (07:30)\\, for a task that runs once on each day it runs. Give this or every_minutes\\, not both."`
 	Days         []string `json:"days,omitempty" jsonschema:"description=With at: the days it runs\\, from mon tue wed thu fri sat sun. Leave out for every day."`
-	EveryMinutes int      `json:"every_minutes,omitempty" jsonschema:"description=For a task that runs on an interval: how many minutes between runs\\, at least 15. Each run costs a model turn\\, so prefer the longest interval that does the job."`
+	EveryMinutes int      `json:"every_minutes,omitempty" jsonschema:"description=For a task that runs on an interval: how many minutes between runs. At least 15 for a task with no end; a task that ends by itself (for_minutes or runs) may run as often as every minute\\, for at most 60 runs in all. Each run costs a model turn\\, so prefer the longest interval that does the job."`
+	ForMinutes   int      `json:"for_minutes,omitempty" jsonschema:"description=For a task that should stop by itself after a while (for the next hour\\, for the rest of today): how many minutes it lasts\\, counted from when the owner approves it. It stops with no one having to pause it."`
+	Runs         int      `json:"runs,omitempty" jsonschema:"description=For a task that should stop by itself after a number of runs (the next three mornings): how many. With for_minutes too\\, it stops at whichever comes first."`
 	Alert        string   `json:"alert,omitempty" jsonschema:"description=How the owner is sent what a run reports. notify (the default): once\\, after their quiet hours if it lands in them. info: not said\\, kept for them to read later. urgent: at once and again until acknowledged; only if the owner asked to be interrupted."`
 }
 
@@ -115,14 +127,37 @@ func (in *createIn) Validate() error {
 			return errors.New("at is a time of day as HH:MM, like 07:30")
 		}
 	case in.EveryMinutes != 0:
-		if in.EveryMinutes < minEvery || in.EveryMinutes > maxEvery {
-			return fmt.Errorf("every_minutes must be between %d and %d", minEvery, maxEvery)
+		if in.EveryMinutes < minBounded || in.EveryMinutes > maxEvery {
+			return fmt.Errorf("every_minutes must be between %d and %d", minBounded, maxEvery)
+		}
+		if in.EveryMinutes < minEvery {
+			// Often is allowed only for a while: the task says when it stops, and the
+			// runs it can make in all are few.
+			n := in.Runs
+			if byTime := in.ForMinutes / in.EveryMinutes; in.ForMinutes > 0 && (n == 0 || byTime < n) {
+				n = byTime
+			}
+			if n == 0 {
+				return fmt.Errorf("a task with no end runs at most every %d minutes; to run more often, say when it stops with for_minutes or runs", minEvery)
+			}
+			if n > maxShort {
+				return fmt.Errorf("a task that runs more often than every %d minutes makes at most %d runs in all; this one would make %d", minEvery, maxShort, n)
+			}
 		}
 		if len(in.Days) > 0 {
 			return errors.New("days goes with at")
 		}
 	default:
 		return errors.New("say when it runs: at (a time of day) or every_minutes")
+	}
+	if in.ForMinutes < 0 || in.ForMinutes > maxFor {
+		return fmt.Errorf("for_minutes must be between 1 and %d", maxFor)
+	}
+	if in.Runs < 0 || in.Runs > maxRuns {
+		return fmt.Errorf("runs must be between 1 and %d", maxRuns)
+	}
+	if in.EveryMinutes > 0 && in.ForMinutes > 0 && in.ForMinutes < in.EveryMinutes {
+		return errors.New("for_minutes is shorter than every_minutes: it would never run")
 	}
 	// Days are kept in the order of the week, each once.
 	seen := map[string]bool{}
@@ -183,6 +218,37 @@ func when(at, days string, every int) string {
 	return "every " + strings.ReplaceAll(days, ",", ", ") + " at " + at
 }
 
+// span is a length of time in words.
+func span(minutes int) string {
+	switch {
+	case minutes%1440 == 0:
+		return plural(minutes/1440, "day")
+	case minutes%60 == 0:
+		return plural(minutes/60, "hour")
+	}
+	return plural(minutes, "minute")
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// stops is when a task being set up will end by itself, as the owner reads it.
+func stops(forMinutes, runs int) string {
+	switch {
+	case forMinutes > 0 && runs > 0:
+		return fmt.Sprintf("It stops by itself %s after you approve it or after %s, whichever is first.", span(forMinutes), plural(runs, "run"))
+	case forMinutes > 0:
+		return fmt.Sprintf("It stops by itself %s after you approve it.", span(forMinutes))
+	case runs > 0:
+		return fmt.Sprintf("It stops by itself after %s.", plural(runs, "run"))
+	}
+	return "It runs until you stop it."
+}
+
 // how is where a run's report goes, in words.
 func how(alert string) string {
 	switch alert {
@@ -227,6 +293,12 @@ type Task struct {
 	Next    string `json:"next,omitempty"`
 	Last    string `json:"last,omitempty"` // how the latest run went
 	Paused  string `json:"paused_because,omitempty"`
+	Ends    string `json:"ends,omitempty"`      // when it stops by itself
+	Left    int    `json:"runs_left,omitempty"` // runs before it stops by itself
+	endsAt  time.Time
+	maxRuns int
+	ran     int
+	last    bool // this run is the one it stops after
 	nextAt  time.Time
 	at      string
 	days    string
@@ -263,6 +335,9 @@ func New(ctx context.Context, d Deps) (module.Module, error) {
 						detail = append(detail, "next "+t.Next)
 						r.Actions = []string{"pause", "run_now"}
 					}
+					if end := t.end(); end != "" {
+						detail = append(detail, "stops "+end)
+					}
 					if t.Last != "" {
 						detail = append(detail, "last run: "+t.Last)
 					}
@@ -289,7 +364,7 @@ func New(ctx context.Context, d Deps) (module.Module, error) {
 		Tools: []tool.Tool{
 			tool.Must(tool.Spec[createIn]{
 				Name:        "task_create",
-				Description: "Set up a task that runs on a schedule from now on: at a time of day, or on an interval. Each run is a fresh turn with your tools and no memory of this conversation, and its reply is sent to the owner; a run with nothing to report sends nothing. Use it when the owner asks for something regularly (a morning brief, a daily check of something). Not for a one-off at a set time: that is a reminder.",
+				Description: "Set up a task that runs on a schedule from now on: at a time of day, or on an interval. Each run is a fresh turn with your tools and no memory of this conversation, and its reply is sent to the owner; a run with nothing to report sends nothing. Use it when the owner asks for something regularly (a morning brief, a daily check of something), for good or for a while: a task given for_minutes or runs stops by itself, so never set a reminder to stop one. Not for a one-off at a set time: that is a reminder.",
 				// The owner approves the task itself, always, and only they can ask for one:
 				// it will run later, with tools, and nobody watching.
 				Approval:  tool.Always,
@@ -297,8 +372,8 @@ func New(ctx context.Context, d Deps) (module.Module, error) {
 				Acts:      true,
 				Evidence:  tool.State,
 				Summary: func(in createIn) string {
-					return fmt.Sprintf("A scheduled task, run from now on without asking again:\n%q, %s:\n%s\n\n%s Each run is a turn of the model with your tools and costs what a turn costs. Anything it wants to do that needs your OK still asks you. Stop it any time: aurilis records tasks",
-						in.Name, when(in.At, strings.Join(in.Days, ","), in.EveryMinutes), in.Text, how(in.Alert))
+					return fmt.Sprintf("A scheduled task, run without asking again:\n%q, %s:\n%s\n\n%s %s Each run is a turn of the model with your tools and costs what a turn costs. Anything it wants to do that needs your OK still asks you. Stop it any time: aurilis records tasks",
+						in.Name, when(in.At, strings.Join(in.Days, ","), in.EveryMinutes), in.Text, stops(in.ForMinutes, in.Runs), how(in.Alert))
 				},
 				Run: func(ctx context.Context, in createIn, c tool.Call) (any, error) {
 					var n int
@@ -310,14 +385,27 @@ func New(ctx context.Context, d Deps) (module.Module, error) {
 					}
 					days := strings.Join(in.Days, ",")
 					first := next(c.Now, d.Location, in.At, days, in.EveryMinutes)
-					res, err := d.DB.ExecContext(ctx, `INSERT INTO tasks(name, text, at, days, every, alert, next_at, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-						in.Name, in.Text, in.At, days, in.EveryMinutes, in.Alert, store.Millis(first), store.Millis(c.Now))
+					var ends int64
+					out := map[string]any{"runs": when(in.At, days, in.EveryMinutes), "first_run": d.Format(first)}
+					if in.ForMinutes > 0 {
+						end := c.Now.Add(time.Duration(in.ForMinutes) * time.Minute)
+						if first.After(end) {
+							return nil, fmt.Errorf("it would stop at %s, before its first run at %s", d.Format(end), d.Format(first))
+						}
+						ends, out["stops_by_itself"] = store.Millis(end), d.Format(end)
+					}
+					if in.Runs > 0 {
+						out["stops_after_runs"] = in.Runs
+					}
+					res, err := d.DB.ExecContext(ctx, `INSERT INTO tasks(name, text, at, days, every, alert, next_at, created_at, ends_at, max_runs) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						in.Name, in.Text, in.At, days, in.EveryMinutes, in.Alert, store.Millis(first), store.Millis(c.Now), ends, in.Runs)
 					if err != nil {
 						return nil, err
 					}
 					id, err := res.LastInsertId()
+					out["id"] = id
 					e.changed()
-					return map[string]any{"id": id, "runs": when(in.At, days, in.EveryMinutes), "first_run": d.Format(first)}, err
+					return out, err
 				},
 			}),
 			tool.Must(tool.Spec[listIn]{
@@ -415,7 +503,7 @@ func (e *engine) resume(ctx context.Context, id int64) error {
 }
 
 func (e *engine) list(ctx context.Context) ([]Task, error) {
-	rows, err := e.d.DB.QueryContext(ctx, `SELECT t.id, t.name, t.text, t.at, t.days, t.every, t.alert, t.status, t.why, t.failures, t.next_at,
+	rows, err := e.d.DB.QueryContext(ctx, `SELECT t.id, t.name, t.text, t.at, t.days, t.every, t.alert, t.status, t.why, t.failures, t.next_at, t.ends_at, t.max_runs, t.ran,
   COALESCE((SELECT r.outcome FROM task_runs r WHERE r.task_id = t.id ORDER BY r.id DESC LIMIT 1), ''),
   COALESCE((SELECT r.at FROM task_runs r WHERE r.task_id = t.id ORDER BY r.id DESC LIMIT 1), 0)
   FROM tasks t WHERE t.status != 'deleted' ORDER BY t.id`)
@@ -426,10 +514,17 @@ func (e *engine) list(ctx context.Context) ([]Task, error) {
 	out := []Task{}
 	for rows.Next() {
 		var t Task
-		var nextAt, lastAt int64
+		var nextAt, endsAt, lastAt int64
 		var last string
-		if err := rows.Scan(&t.ID, &t.Name, &t.Text, &t.at, &t.days, &t.every, &t.Alert, &t.Status, &t.Paused, &t.failure, &nextAt, &last, &lastAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Text, &t.at, &t.days, &t.every, &t.Alert, &t.Status, &t.Paused, &t.failure, &nextAt, &endsAt, &t.maxRuns, &t.ran, &last, &lastAt); err != nil {
 			return nil, err
+		}
+		if endsAt != 0 {
+			t.endsAt = store.Time(endsAt)
+			t.Ends = e.d.Format(t.endsAt)
+		}
+		if t.maxRuns > 0 {
+			t.Left = max(t.maxRuns-t.ran, 0)
 		}
 		t.When, t.nextAt = when(t.at, t.days, t.every), store.Time(nextAt)
 		if t.Status == "active" {
@@ -443,9 +538,31 @@ func (e *engine) list(ctx context.Context) ([]Task, error) {
 	return out, rows.Err()
 }
 
+// end is when a task stops by itself, in words, or "" for one that doesn't.
+func (t Task) end() string {
+	switch {
+	case t.Ends != "" && t.maxRuns > 0:
+		return fmt.Sprintf("at %s or after %s more, whichever is first", t.Ends, plural(t.Left, "run"))
+	case t.Ends != "":
+		return "at " + t.Ends
+	case t.maxRuns > 0:
+		return fmt.Sprintf("after %s more", plural(t.Left, "run"))
+	}
+	return ""
+}
+
+// finish ends a task that has done what it was set up to do. It is kept, as deleted.
+func (e *engine) finish(ctx context.Context, id int64) error {
+	_, err := e.d.DB.ExecContext(ctx, `UPDATE tasks SET status = 'deleted', why = 'finished' WHERE id = ? AND status != 'deleted'`, id)
+	e.changed()
+	return err
+}
+
 // due runs every task whose time has come, one after another. A task's next run is set
-// before it runs, from now: a run that was missed (the machine was off) happens once, late,
-// and the ones missed before it are not made up.
+// before it runs, counted from when this one was due, so that a task on an interval keeps
+// its pace. A run that was missed (the machine was off) happens once, late, and the ones
+// missed before it are not made up. A task with an end stops by itself: after the last run
+// its end allows, or without running if its end passed while nothing was looking.
 func (e *engine) due(ctx context.Context) error {
 	all, err := e.list(ctx)
 	if err != nil {
@@ -459,17 +576,37 @@ func (e *engine) due(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		over := t.maxRuns > 0 && t.ran >= t.maxRuns
+		if !t.endsAt.IsZero() && (t.nextAt.After(t.endsAt) || now.After(t.endsAt.Add(endGrace))) {
+			over = true
+		}
+		if over {
+			if err := e.finish(ctx, t.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		following := next(t.nextAt, e.d.Location, t.at, t.days, t.every)
+		if !following.After(now) {
+			following = next(now, e.d.Location, t.at, t.days, t.every)
+		}
 		// Moved on first, and only if nothing else did: a task never runs twice for one time.
-		res, err := e.d.DB.ExecContext(ctx, `UPDATE tasks SET next_at = ? WHERE id = ? AND status = 'active' AND next_at = ?`,
-			store.Millis(next(now, e.d.Location, t.at, t.days, t.every)), t.ID, store.Millis(t.nextAt))
+		res, err := e.d.DB.ExecContext(ctx, `UPDATE tasks SET next_at = ?, ran = ran + 1 WHERE id = ? AND status = 'active' AND next_at = ?`,
+			store.Millis(following), t.ID, store.Millis(t.nextAt))
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			continue
 		}
+		t.last = (t.maxRuns > 0 && t.ran+1 >= t.maxRuns) || (!t.endsAt.IsZero() && following.After(t.endsAt))
 		if err := e.run(ctx, t); err != nil {
 			return err
+		}
+		if t.last && ctx.Err() == nil {
+			if err := e.finish(ctx, t.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -482,7 +619,7 @@ func Prompt(t Task) string {
 The task:
 %s
 
-Your reply is sent to the owner as a message, so write it to be read at a glance: what matters first, no preamble, no sign-off. If there is nothing the owner needs to hear from this run, reply with exactly %s and nothing else; nothing is sent then.`, t.ID, t.Name, t.When, t.Text, Nothing)
+Your reply is sent to the owner as a message, so write it to be read at a glance: what matters first, no preamble, no sign-off. If there is nothing the owner needs to hear from this run, reply with exactly %s and nothing else; nothing is sent then.`, t.ID, t.Name, t.When+ifSet(", and stops by itself ", t.end()), t.Text, Nothing)
 }
 
 // run carries out one task once and records how it went. An error returned is the
@@ -529,6 +666,9 @@ func (e *engine) run(ctx context.Context, t Task) error {
 	text := ""
 	if len(parts) > 0 {
 		text = fmt.Sprintf("📋 %s\n%s", t.Name, strings.Join(parts, "\n\n"))
+		if t.last {
+			text += "\n\nThat was this task's last run. It has stopped."
+		}
 	}
 	if err := e.d.Report(ctx, t.Alert, text, out.Asks); err != nil {
 		return errors.Join(err, record(false, "couldn't be sent to you"))
