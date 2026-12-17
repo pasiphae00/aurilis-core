@@ -15,7 +15,13 @@ owner, then the surfaces.
 - **The mail extension** has searched, read and sent on a real mailbox, through Proton
   Mail Bridge. Not yet run against a provider's own IMAP and SMTP servers.
 - **The Mac app** builds and its client is checked against a live daemon; the panel itself
-  has not been looked at on screen.
+  has not been looked at on screen, including its reading of the shared conversation.
+- **Standing instructions** have run on a real mailbox with a live model, in rehearsal: a
+  promotion marked, an order left alone. Not yet seen live: one switched on and moving
+  mail, a relayed address, a pause after too many in an hour.
+- **The web pages** have been signed in to and talked to in a browser. Not yet seen
+  there: approving a batch item by item, a record's actions, the page updating from a
+  change made on another surface, a browser with scripting off.
 
 ## The engine's boundary
 
@@ -53,8 +59,9 @@ Each of these is an extension unless it turns out to need the engine's tables.
   once, approved once, then done by code as mail arrives, with a record. Built: a sender
   match, one question a small model answers ("is this promotional?") with its rehearsal,
   telling the owner instead of acting, pausing and resuming. Still to do (RFC 0015, "Not
-  built"): an instruction with no sender, conditions on a header or the subject, alert
-  levels, and pausing from a surface without the assistant.
+  built"): an instruction with no sender, conditions on a header or the subject, and
+  alert levels. Mail is asked for what is new every 30 seconds whether or not any
+  instruction is active; it should be asked only when one is.
 - **Mail, further.** Triage: each new message sorted by a small model (RFC 0013), the
   important ones raised as an alert, the rest kept for the brief. Follow-ups: a list of
   replies the owner owes and replies they are waiting for, rebuilt from the inbox and the
@@ -100,7 +107,7 @@ Each of these is an extension unless it turns out to need the engine's tables.
 
 - **Its own look at the world** (RFC 0014, draft). Search, fetch and a rendered page,
   run by the daemon instead of by the model provider, so that a fact that changes is
-  checked the same way on any model, and so that "reading, then fetching" below is
+  checked the same way on any model, and so that "reading, then fetching" above is
   decided in the daemon's own code. High priority: an assistant that recommends a shop
   that closed months ago is worse than one that says it doesn't know.
 - **More than one model provider** (RFC 0013, draft). Everything runs on one provider
@@ -135,6 +142,13 @@ Each of these is an extension unless it turns out to need the engine's tables.
 - **How times are written** is the owner's configuration, applied by code to everything
   the daemon says, so no reply carries a bare or ambiguous time.
 - Streaming replies, so a long answer appears as it is written.
+- **A reply in parts, the rest of the way.** The transcript carries the reply, the
+  daemon's notices and approval requests as separate lines; the answer to `say` is still
+  one text (RFC 0007, "Not built"). And a surface that shows approvals as buttons shows
+  no line for one that was answered or lapsed: an answered approval should leave a line
+  of its own saying what it was and what became of it.
+- **The command line's conversation** prints what it is sent and never reads the
+  transcript, so it misses what was said on another surface while it was open.
 - Direct tests for `guard`, `tool`, `control` and `sched`, which are covered only through
   the packages that use them.
 
