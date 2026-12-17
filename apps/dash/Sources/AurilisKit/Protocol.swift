@@ -85,6 +85,8 @@ public struct Record: Decodable, Equatable, Identifiable {
 /// One kind of record, and what a surface may do with it besides list it.
 public struct Kind: Decodable, Equatable {
     public var name: String
+    /// A sentence saying what these are.
+    public var about: String?
     public var add: Bool
     public var delete: Bool
 }

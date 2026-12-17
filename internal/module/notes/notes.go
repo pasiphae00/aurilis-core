@@ -125,7 +125,8 @@ func New(ctx context.Context, db *store.DB) (module.Module, error) {
 			}),
 		},
 		Records: []module.Records{{
-			Name: "notes",
+			Name:  "notes",
+			About: "What the assistant remembers about you. These open every new conversation.",
 			List: func(ctx context.Context) ([]module.Record, error) {
 				all, err := List(ctx, db)
 				out := make([]module.Record, len(all))

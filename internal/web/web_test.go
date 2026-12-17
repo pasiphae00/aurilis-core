@@ -33,6 +33,22 @@ type fakeBackend struct {
 	said    []string
 	notes   []Note
 	answers []string
+	acted   []string
+	changes chan string
+}
+
+func (f *fakeBackend) ActRecord(_ context.Context, kind string, id int64, action string) error {
+	if kind != "instructions" || action != "pause" {
+		return errors.New("that can't be done to " + kind + " from here")
+	}
+	f.acted = append(f.acted, action)
+	return nil
+}
+func (f *fakeBackend) Watch(context.Context) (<-chan string, func()) {
+	if f.changes == nil {
+		f.changes = make(chan string, 8)
+	}
+	return f.changes, func() {}
 }
 
 func (f *fakeBackend) Say(_ context.Context, text string) (string, error) {
@@ -46,20 +62,28 @@ func (f *fakeBackend) Answer(_ context.Context, approve bool, code, pick string)
 	if code == "" {
 		return "", errors.New("that isn't an approval code")
 	}
-	f.answers = append(f.answers, code)
+	f.answers = append(f.answers, strings.TrimSpace(code+" "+pick))
 	return "ok", nil
 }
 func (f *fakeBackend) Mode(_ context.Context, mode string, _ float64) (string, error) {
 	return "now " + mode, nil
 }
 func (f *fakeBackend) Status(context.Context) (control.Status, error) {
-	return control.Status{Name: "Juno", Mode: "standard", Modes: []string{"standard", "smart"}, Records: []string{"notes"}}, nil
+	return control.Status{Name: "Juno", Mode: "standard", Modes: []string{"standard", "smart"}, Records: []string{"instructions", "notes"},
+		Kinds: []control.Kind{{Name: "instructions", About: "What it does by itself.", Delete: true}, {Name: "notes", Add: true, Delete: true}}}, nil
 }
 func (f *fakeBackend) Approvals(context.Context) ([]control.Approval, error) {
-	return []control.Approval{{Code: "K7RA", Batch: 1, Item: 1, Tool: "send", Summary: "To: <b>"}}, nil
+	return []control.Approval{
+		{Code: "K7RA", Batch: 1, Item: 1, Tool: "send", Summary: "To: <b>", ExpiresAt: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC)},
+		{Code: "K7RA", Batch: 1, Item: 2, Tool: "send", Summary: "To: ann"},
+		{Code: "K7RA", Batch: 1, Item: 3, Tool: "send", Summary: "To: bob"},
+	}, nil
 }
 func (f *fakeBackend) Checks(context.Context) (control.Checks, error) { return nil, nil }
 func (f *fakeBackend) Records(_ context.Context, kind string) ([]control.Record, error) {
+	if kind == "instructions" {
+		return []control.Record{{ID: 3, Text: "When mail arrives from <shop>: tell you", Detail: "active", Actions: []string{"pause", "switch_on"}}}, nil
+	}
 	if kind != "notes" {
 		return nil, errors.New("nothing is kept under " + kind)
 	}
@@ -245,13 +269,32 @@ func TestSurface(t *testing.T) {
 		t.Errorf("an oversized body: %d", w.Code)
 	}
 
-	// Pages escape what they show and carry no script.
+	// Pages escape what they show. The one script is ours, loaded by address, and the
+	// policy lets nothing else run: not a script written into the page, not another host's.
 	w := do(t, h, "GET", "/chat", c, html, "")
-	if body := w.Body.String(); w.Code != 200 || strings.Contains(body, "<script") || !strings.Contains(body, "&lt;script&gt;") {
+	body := w.Body.String()
+	if w.Code != 200 || strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script src="/static/app.js" defer></script>`) || !strings.Contains(body, "&lt;script&gt;") {
 		t.Errorf("chat page: %d %s", w.Code, body)
 	}
-	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
-		t.Errorf("csp = %q", csp)
+	if strings.Contains(body, " onclick") || strings.Contains(body, "javascript:") || strings.Contains(body, " style=") {
+		t.Errorf("the chat page carries script or style of its own: %s", body)
+	}
+	csp := w.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("csp = %q, without %q", csp, want)
+		}
+	}
+	if strings.Contains(csp, "unsafe") || strings.Contains(csp, "http") || strings.Contains(csp, "*") {
+		t.Errorf("csp lets something else in: %q", csp)
+	}
+	// What is waiting is on the chat page with its buttons, not only in Ops.
+	if !strings.Contains(body, `action="/ops/approve"`) || !strings.Contains(body, `formaction="/ops/deny"`) || !strings.Contains(body, "expires 2026-12-17 09:30 UTC") {
+		t.Errorf("no approval on the chat page: %s", body)
+	}
+	if w := do(t, h, "GET", "/static/app.js", nil, nil, ""); w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") ||
+		strings.Contains(w.Body.String(), "innerHTML") || strings.Contains(w.Body.String(), "eval(") || strings.Contains(w.Body.String(), "http") {
+		t.Errorf("app.js: %d %s", w.Code, w.Header().Get("Content-Type"))
 	}
 	w = do(t, h, "GET", "/ops", c, html, "")
 	if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, "To: &lt;b&gt;") || !strings.Contains(body, `value="K7RA"`) {
@@ -272,6 +315,37 @@ func TestSurface(t *testing.T) {
 	}
 	if w := do(t, h, "POST", "/ops/approve", c, json, `{"code":""}`); w.Code != http.StatusBadRequest {
 		t.Errorf("a bad code: %d", w.Code)
+	}
+	// Ticking some of a batch is a pick; all of it is none; none of it is refused.
+	for body, want := range map[string]string{
+		"code=K7RA&of=3&item=1&item=3":        "K7RA only 1 3",
+		"code=K7RA&of=3&item=1&item=2&item=3": "K7RA",
+	} {
+		b.answers = nil
+		if w := do(t, h, "POST", "/ops/approve", c, nil, body); w.Code != 200 || len(b.answers) != 1 || b.answers[0] != want {
+			t.Errorf("%s: %d, answered %q, want %q", body, w.Code, b.answers, want)
+		}
+	}
+	b.answers = nil
+	if w := do(t, h, "POST", "/ops/approve", c, nil, "code=K7RA&of=3"); w.Code != http.StatusBadRequest || len(b.answers) != 0 {
+		t.Errorf("approving none of a batch: %d %v", w.Code, b.answers)
+	}
+	// Every kind of record is shown, with what it says can be done to it.
+	w = do(t, h, "GET", "/library", c, html, "")
+	if body := w.Body.String(); !strings.Contains(body, "When mail arrives from &lt;shop&gt;") || !strings.Contains(body, `action="/library/instructions/3/act"`) ||
+		!strings.Contains(body, `value="switch_on">Switch on<`) || !strings.Contains(body, "What it does by itself.") || strings.Contains(body, `action="/library/instructions"`) {
+		t.Errorf("library page: %s", body)
+	}
+	if w := do(t, h, "POST", "/library/instructions/3/act", c, nil, "action=pause"); w.Code != 200 || len(b.acted) != 1 {
+		t.Errorf("a record's action: %d %s", w.Code, w.Body)
+	}
+	if w := do(t, h, "POST", "/library/instructions/3/act", c, cross, "action=pause"); w.Code != http.StatusForbidden || len(b.acted) != 1 {
+		t.Errorf("a cross-site action: %d", w.Code)
+	}
+	for _, path := range []string{"/library/notes/1/act", "/library/..%2Fops/3/act", "/library/Notes/1/act"} {
+		if w := do(t, h, "POST", path, c, nil, "action=pause"); w.Code == 200 {
+			t.Errorf("%s worked", path)
+		}
 	}
 	if w := do(t, h, "POST", "/ops/mode", c, json, `{"mode":"smart","hours":2}`); !strings.Contains(w.Body.String(), "now smart") {
 		t.Errorf("mode: %s", w.Body)
@@ -446,5 +520,53 @@ func TestBuiltOnTheClientAPIOnly(t *testing.T) {
 				t.Errorf("%s imports internal/%s: the web surface may use only the client API (control), its own store, and peercred", f, pkg)
 			}
 		}
+	}
+}
+
+// A page hears that something changed, and only that: a name, never what changed.
+func TestChangesReachAPage(t *testing.T) {
+	b := &fakeBackend{changes: make(chan string, 8)}
+	s := newServer(t, b)
+	s.URL, s.Hosts = "http://box.example.com", []string{"box.example.com"}
+	h := s.Handler()
+	c := signIn(t, s, h)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	get := func(cookie *http.Cookie) *http.Response {
+		req, _ := http.NewRequest("GET", srv.URL+"/events", nil)
+		req.Host = "box.example.com"
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := get(nil); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("the feed without signing in: %d", res.StatusCode)
+	}
+	res := get(c)
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("feed: %d %q", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	b.changes <- "approvals"
+	b.changes <- "not a word\ndata: injected"
+	buf := make([]byte, 512)
+	var got string
+	for !strings.Contains(got, "data: approvals\n\n") {
+		n, err := res.Body.Read(buf)
+		got += string(buf[:n])
+		if err != nil {
+			break
+		}
+	}
+	// What isn't a plain word ends the feed and is never written.
+	rest, _ := io.ReadAll(res.Body)
+	if got += string(rest); !strings.Contains(got, "data: approvals\n\n") || strings.Contains(got, "injected") {
+		t.Errorf("feed = %q", got)
 	}
 }

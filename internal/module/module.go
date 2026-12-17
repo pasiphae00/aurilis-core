@@ -39,7 +39,9 @@ type Record struct {
 // module to list it. The owner uses these directly, so nothing here asks for approval.
 type Records struct {
 	Name string // a lower-case word, unique across modules
-	List func(ctx context.Context) ([]Record, error)
+	// About is a sentence a surface shows above the list, saying what these are.
+	About string
+	List  func(ctx context.Context) ([]Record, error)
 	// Add and Delete are nil when the owner can't do that to this kind from a surface.
 	Add    func(ctx context.Context, text string) (int64, error)
 	Delete func(ctx context.Context, id int64) error

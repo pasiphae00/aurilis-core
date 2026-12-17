@@ -517,7 +517,7 @@ func (d *Daemon) Status(ctx context.Context) (control.Status, error) {
 	sort.Strings(st.Records)
 	for _, kind := range st.Records {
 		r := d.records[kind]
-		st.Kinds = append(st.Kinds, control.Kind{Name: kind, Add: r.Add != nil, Delete: r.Delete != nil})
+		st.Kinds = append(st.Kinds, control.Kind{Name: kind, About: r.About, Add: r.Add != nil, Delete: r.Delete != nil})
 	}
 	for _, e := range d.exts {
 		s := e.State()

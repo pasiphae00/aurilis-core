@@ -184,3 +184,11 @@ func (d *Devices) Revoke(ctx context.Context, id int64) error {
 	}
 	return nil
 }
+
+// Still reports whether a device is signed in now. A connection that stays open asks this
+// as it goes, since it was only checked when it began.
+func (d *Devices) Still(ctx context.Context, id int64) bool {
+	var one int
+	err := d.db.QueryRowContext(ctx, `SELECT 1 FROM web_devices WHERE id = ? AND revoked_at IS NULL AND last_seen > ?`, id, store.Millis(d.now().Add(-deviceTTL))).Scan(&one)
+	return err == nil
+}

@@ -33,23 +33,38 @@ Three areas, and everything new goes under one of them:
 
 | Method and path | Fields | Does |
 |---|---|---|
-| `GET /chat` | | The last 100 lines of the transcript |
+| `GET /chat` | | The last 100 lines of the transcript, and what is waiting for an OK |
 | `POST /chat` | `text` | Sends a message; answers when the turn is done |
 | `GET /ops` | | Status, approvals, checks, reminders, modes, signed-in devices |
-| `POST /ops/approve` | `code`, `pick` | Approves (RFC 0004) |
+| `POST /ops/approve` | `code`, `pick` | Approves (RFC 0004). A form sends the ticked `item`s and `of`, the number there were |
 | `POST /ops/deny` | `code` | Declines |
 | `POST /ops/mode` | `mode`, `hours` | Switches mode (RFC 0002) |
 | `POST /ops/devices` | `name` | Makes a sign-in link for another device (RFC 0009) |
 | `POST /ops/devices/{id}/revoke` | | Signs a device out |
-| `GET /library` | | Notes |
-| `POST /library/notes` | `text` | Saves a note |
-| `DELETE /library/notes/{id}` | | Forgets one (`POST …/{id}/delete` from a form) |
+| `GET /library` | | Every kind of record the assistant keeps (RFC 0007, rule 9) |
+| `POST /library/{kind}` | `text` | Adds to a kind that can be added to |
+| `DELETE /library/{kind}/{id}` | | Deletes one (`POST …/{id}/delete` from a form) |
+| `POST /library/{kind}/{id}/act` | `action` | Does one of the record's own actions |
+| `GET /events` | | Server-sent events: the name of what changed (RFC 0007, rule 9b) |
 
 1. Each path answers a browser (`Accept: text/html`) with a page and anything else with
    JSON. Fields are accepted as a form or as a JSON object. There is one set of handlers.
-2. Pages are plain documents with no scripts. They MUST work with scripting off, and the
-   Content-Security-Policy forbids scripts outright.
-3. Every value on a page is escaped. Replies can quote text from anywhere.
+2. Pages are plain documents and every action is a form. They MUST work with scripting
+   off, and a test fetches them that way.
+2a. One script, served by the surface itself, adds what a document can't do alone: it
+    shows a change when it happens (rule 14), and sends a form in the background so a
+    turn that takes a minute isn't a blank loading page. The Content-Security-Policy
+    allows scripts from this origin only: no inline script, no event-handler attribute,
+    no other host, no `eval`. So text that reached a page as markup, by a mistake in
+    escaping, still couldn't run.
+2b. The script MUST NOT build markup. It puts text on the page as text, and it replaces
+    part of a page only with the same part of the same page, fetched again from the
+    server, which made and escaped it. It keeps nothing in the browser's storage.
+2c. The surface knows nothing about a kind of record but its name: what is listed, what
+    can be added, deleted or done to one comes from the daemon. A new module's records
+    appear with no change here.
+3. Every value on a page is escaped. Replies can quote text from anywhere. No page has a
+   `style` attribute; the stylesheet is the only style.
 
 ## Who is served
 
@@ -79,6 +94,19 @@ Three areas, and everything new goes under one of them:
     replies with the daemon's notices, and what the daemon said unprompted. It is separate
     from the model's history (RFC 0006) and is never sent to the model.
 
+## Live pages
+
+14. A page listens on `/events` for the name of what changed and fetches itself again.
+    The feed carries names only (`approvals`, `records`…), each a lower-case word and
+    nothing else, so it can't be made to carry a stranger's text. It is served to a
+    signed-in device like any other path, checked again as it stays open, and the
+    number open at once is limited.
+15. What is waiting for the owner's OK is shown where they are, in the conversation,
+    with a button to approve and one to decline. A batch of several is ticked item by
+    item (RFC 0004, rule 3). The buttons send the code the page was given; a surface
+    that isn't shown codes shows the request and says where to answer it.
+
 ## Not built
 
-Streaming replies, and the signed device API of RFC 0007.
+Streaming replies, and the signed device API of RFC 0007. The conversation still shows
+an approval request as text beside its buttons (RFC 0007, "A reply in parts").

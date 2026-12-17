@@ -133,7 +133,8 @@ func New(ctx context.Context, d Deps) (module.Module, error) {
 	return module.Module{
 		Name: "reminders",
 		Records: []module.Records{{
-			Name: "reminders",
+			Name:  "reminders",
+			About: "Reminders that haven't come due yet.",
 			List: func(ctx context.Context) ([]module.Record, error) {
 				all, err := pending(ctx)
 				out := make([]module.Record, len(all))

@@ -141,8 +141,9 @@ type Approval struct {
 // Kind is one kind of record, and what a surface may do with it besides list it.
 type Kind struct {
 	Name   string `json:"name"`
-	Add    bool   `json:"add"`    // the owner can add one
-	Delete bool   `json:"delete"` // the owner can delete one
+	About  string `json:"about,omitempty"` // a sentence saying what these are
+	Add    bool   `json:"add"`             // the owner can add one
+	Delete bool   `json:"delete"`          // the owner can delete one
 }
 
 // Secret is a saved credential: its name, when it last changed and which extensions are

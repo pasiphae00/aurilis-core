@@ -59,6 +59,8 @@ type Backend interface {
 	Records(ctx context.Context, kind string) ([]control.Record, error)
 	AddRecord(ctx context.Context, kind, text string) (int64, error)
 	DeleteRecord(ctx context.Context, kind string, id int64) error
+	ActRecord(ctx context.Context, kind string, id int64, action string) error
+	Watch(ctx context.Context) (changes <-chan string, cancel func())
 }
 
 // Server serves the surface.
@@ -86,6 +88,7 @@ type Server struct {
 
 	mu     sync.Mutex
 	misses []time.Time // recent failed sign-ins
+	feeds  int         // open /events connections
 }
 
 const (
@@ -95,6 +98,13 @@ const (
 	// maxMisses failed sign-ins a minute, from anyone, before sign-in pauses. A link is
 	// 256 random bits, so this is about noise, not about guessing.
 	maxMisses = 20
+	// maxFeeds is how many pages may be listening for changes at once. Each holds a
+	// connection open; the owner has a handful of tabs, not hundreds.
+	maxFeeds = 32
+	// policy is the Content-Security-Policy of every answer. Nothing loads from anywhere
+	// else, and the only script that runs is the one this server serves: no inline script,
+	// so text that got onto a page as markup still couldn't run.
+	policy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 
 type deviceKey struct{}
@@ -181,6 +191,11 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "max-age=300")
 		fmt.Fprint(w, stylesheet)
 	})
+	open.HandleFunc("GET /static/app.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "max-age=300")
+		fmt.Fprint(w, script)
+	})
 	open.HandleFunc("GET /signin", s.signinPage)
 	open.HandleFunc("POST /signin", s.signin)
 
@@ -196,9 +211,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /ops/devices/{id}/revoke", s.revokeDevice)
 	mux.HandleFunc("POST /signout", s.signout)
 	mux.HandleFunc("GET /library", s.library)
-	mux.HandleFunc("POST /library/notes", s.addNote)
-	mux.HandleFunc("POST /library/notes/{id}/delete", s.deleteNote)
-	mux.HandleFunc("DELETE /library/notes/{id}", s.deleteNote)
+	mux.HandleFunc("POST /library/{kind}", s.addRecord)
+	mux.HandleFunc("POST /library/{kind}/{id}/delete", s.deleteRecord)
+	mux.HandleFunc("DELETE /library/{kind}/{id}", s.deleteRecord)
+	mux.HandleFunc("POST /library/{kind}/{id}/act", s.actRecord)
+	mux.HandleFunc("GET /events", s.events)
 
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := open.Handler(r); pattern != "" {
@@ -234,7 +251,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", policy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
@@ -495,6 +512,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request, status int, pr
 		writeJSON(w, status, map[string]any{"lines": lines})
 		return
 	}
+	approvals, _ := s.Backend.Approvals(r.Context())
 	type row struct{ Who, When, Text string }
 	rows := make([]row, len(lines))
 	for i, l := range lines {
@@ -506,8 +524,9 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request, status int, pr
 	}
 	s.render(w, status, "chat", struct {
 		head
-		Lines []row
-	}{s.head(r, "Chat", problem), rows})
+		Lines   []row
+		Batches []batch
+	}{s.head(r, "Chat", problem), rows, s.batches(approvals)})
 }
 
 func (s *Server) say(w http.ResponseWriter, r *http.Request) {
@@ -539,6 +558,23 @@ type deviceRow struct {
 type batch struct {
 	Code, Expires string
 	Items         []control.Approval
+	batch         int64
+}
+
+// batches groups open approvals by the code that answers them.
+func (s *Server) batches(approvals []control.Approval) []batch {
+	var out []batch
+	for _, a := range approvals {
+		if n := len(out); n == 0 || out[n-1].batch != a.Batch {
+			when := a.Expires
+			if !a.ExpiresAt.IsZero() {
+				when = s.when(a.ExpiresAt)
+			}
+			out = append(out, batch{Code: a.Code, Expires: when, batch: a.Batch})
+		}
+		out[len(out)-1].Items = append(out[len(out)-1].Items, a)
+	}
+	return out
 }
 
 func (s *Server) ops(w http.ResponseWriter, r *http.Request) { s.opsPage(w, r, http.StatusOK, "") }
@@ -572,12 +608,10 @@ func (s *Server) opsPage(w http.ResponseWriter, r *http.Request, status int, pro
 	for i, d := range devices {
 		rows[i] = deviceRow{d.ID, d.Name, s.when(d.LastSeen), d.ID == me.ID}
 	}
-	var batches []batch
-	for _, a := range approvals {
-		if n := len(batches); n == 0 || batches[n-1].Code != a.Code {
-			batches = append(batches, batch{Code: a.Code, Expires: a.Expires})
-		}
-		batches[len(batches)-1].Items = append(batches[len(batches)-1].Items, a)
+	type check struct{ When, Guard, Subject, Verdict, Reason string }
+	flagged := make([]check, len(checks))
+	for i, c := range checks {
+		flagged[i] = check{s.when(c.At), c.Guard, c.Subject, string(c.Verdict), c.Reason}
 	}
 	s.render(w, status, "ops", struct {
 		head
@@ -586,9 +620,9 @@ func (s *Server) opsPage(w http.ResponseWriter, r *http.Request, status int, pro
 		Batches   []batch
 		Modes     []string
 		Reminders []Reminder
-		Checks    control.Checks
+		Checks    []check
 		Devices   []deviceRow
-	}{s.head(r, "Ops", problem), st, s.when(st.Started), batches, st.Modes, reminders, checks, rows})
+	}{s.head(r, "Ops", problem), st, s.when(st.Started), s.batches(approvals), st.Modes, reminders, flagged, rows})
 }
 
 func (s *Server) answer(approve bool) http.HandlerFunc {
@@ -600,7 +634,18 @@ func (s *Server) answer(approve bool) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), turnTime)
 		defer cancel()
-		text, err := s.Backend.Answer(ctx, approve, in["code"], in["pick"])
+		// The page's form ticks items; fewer than all of them is a pick.
+		pick := in["pick"]
+		if items := r.PostForm["item"]; approve && pick == "" && in["of"] != "" {
+			if len(items) == 0 {
+				s.fail(w, r, http.StatusBadRequest, errors.New("tick at least one, or decline"), s.opsPage)
+				return
+			}
+			if strconv.Itoa(len(items)) != in["of"] {
+				pick = "only " + strings.Join(items, " ")
+			}
+		}
+		text, err := s.Backend.Answer(ctx, approve, in["code"], pick)
 		if err != nil {
 			s.fail(w, r, http.StatusBadRequest, err, s.opsPage)
 			return
@@ -633,55 +678,183 @@ func (s *Server) mode(w http.ResponseWriter, r *http.Request) {
 
 // --- /library
 
+// kindRows is one kind of record and what is kept under it.
+type kindRows struct {
+	control.Kind
+	Records []control.Record `json:"records"`
+	Problem string           `json:"problem,omitempty"`
+}
+
 func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 	s.libraryPage(w, r, http.StatusOK, "")
 }
 
 func (s *Server) libraryPage(w http.ResponseWriter, r *http.Request, status int, problem string) {
-	kept, err := s.Backend.Records(r.Context(), "notes")
-	notes := make([]Note, len(kept))
-	for i, n := range kept {
-		notes[i] = Note{ID: n.ID, Text: n.Text}
-	}
+	ctx := r.Context()
+	st, err := s.Backend.Status(ctx)
 	if err != nil {
 		status, problem = http.StatusInternalServerError, err.Error()
+	}
+	kinds := st.Kinds
+	if len(kinds) == 0 { // a daemon from before `kinds`: assume what was true then
+		for _, name := range st.Records {
+			kinds = append(kinds, control.Kind{Name: name, Add: name == "notes", Delete: true})
+		}
+	}
+	rows := make([]kindRows, len(kinds))
+	notes := []Note{}
+	for i, k := range kinds {
+		rows[i].Kind = k
+		list, err := s.Backend.Records(ctx, k.Name)
+		if err != nil {
+			rows[i].Problem = err.Error()
+		}
+		if rows[i].Records = list; list == nil {
+			rows[i].Records = []control.Record{}
+		}
+		if k.Name == "notes" {
+			for _, n := range list {
+				notes = append(notes, Note{ID: n.ID, Text: n.Text})
+			}
+		}
 	}
 	if !wantsHTML(r) {
 		if problem != "" {
 			writeJSON(w, status, map[string]string{"error": problem})
 			return
 		}
-		writeJSON(w, status, map[string]any{"notes": notes})
+		writeJSON(w, status, map[string]any{"kinds": rows, "notes": notes})
 		return
 	}
 	s.render(w, status, "library", struct {
 		head
-		Notes []Note
-	}{s.head(r, "Library", problem), notes})
+		Kinds []kindRows
+	}{s.head(r, "Library", problem), rows})
 }
 
-func (s *Server) addNote(w http.ResponseWriter, r *http.Request) {
+// kindOf is the kind of record a path names. The daemon decides which exist; this only
+// keeps anything that isn't a plain word out of a path.
+func kindOf(r *http.Request) (string, bool) {
+	kind := r.PathValue("kind")
+	for _, c := range kind {
+		if c < 'a' || c > 'z' {
+			return "", false
+		}
+	}
+	return kind, kind != "" && len(kind) <= 40
+}
+
+func (s *Server) addRecord(w http.ResponseWriter, r *http.Request) {
+	kind, ok := kindOf(r)
 	in, err := input(r)
+	if err != nil || !ok {
+		s.fail(w, r, http.StatusBadRequest, errors.New("that couldn't be read"), s.libraryPage)
+		return
+	}
+	id, err := s.Backend.AddRecord(r.Context(), kind, in["text"])
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, err, s.libraryPage)
 		return
 	}
-	id, err := s.Backend.AddRecord(r.Context(), "notes", in["text"])
-	if err != nil {
-		s.fail(w, r, http.StatusBadRequest, err, s.libraryPage)
-		return
-	}
-	done(w, r, "/library", map[string]int64{"id": id})
+	done(w, r, "/library#"+kind, map[string]int64{"id": id})
 }
 
-func (s *Server) deleteNote(w http.ResponseWriter, r *http.Request) {
+func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request) {
+	kind, ok := kindOf(r)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err == nil {
-		err = s.Backend.DeleteRecord(r.Context(), "notes", id)
+	if err == nil && ok {
+		err = s.Backend.DeleteRecord(r.Context(), kind, id)
 	}
-	if err != nil {
-		s.fail(w, r, http.StatusNotFound, errors.New("no such note"), s.libraryPage)
+	if err != nil || !ok {
+		s.fail(w, r, http.StatusNotFound, errors.New("there is no such thing to delete"), s.libraryPage)
 		return
 	}
-	done(w, r, "/library", map[string]bool{"deleted": true})
+	done(w, r, "/library#"+kind, map[string]bool{"deleted": true})
+}
+
+// actRecord does one of a record's own actions: the owner pressing its button.
+func (s *Server) actRecord(w http.ResponseWriter, r *http.Request) {
+	kind, ok := kindOf(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	in, ierr := input(r)
+	if err != nil || ierr != nil || !ok {
+		s.fail(w, r, http.StatusBadRequest, errors.New("that couldn't be read"), s.libraryPage)
+		return
+	}
+	if err := s.Backend.ActRecord(r.Context(), kind, id, in["action"]); err != nil {
+		s.fail(w, r, http.StatusBadRequest, err, s.libraryPage)
+		return
+	}
+	done(w, r, "/library#"+kind, map[string]bool{"done": true})
+}
+
+// --- /events
+
+// events tells a page that something it shows has changed, as server-sent events. Each
+// event is the name of what changed and nothing more: the page asks again through the
+// ordinary paths, with the ordinary checks.
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	full := s.feeds >= maxFeeds
+	if !full {
+		s.feeds++
+	}
+	s.mu.Unlock()
+	if full {
+		http.Error(w, "too many pages are listening", http.StatusServiceUnavailable)
+		return
+	}
+	defer func() {
+		s.mu.Lock()
+		s.feeds--
+		s.mu.Unlock()
+	}()
+	changes, stop := s.Backend.Watch(r.Context())
+	defer stop()
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	send := func(line string) bool {
+		// Each write has its own limit; the server's limit for a whole answer would
+		// otherwise end the feed mid-way.
+		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		if _, err := fmt.Fprint(w, line); err != nil {
+			return false
+		}
+		return rc.Flush() == nil
+	}
+	if !send("retry: 3000\n\n") {
+		return
+	}
+	beat := time.NewTicker(25 * time.Second)
+	defer beat.Stop()
+	// A device signed out elsewhere stops hearing at the next look.
+	dev, _ := r.Context().Value(deviceKey{}).(Device)
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case what, ok := <-changes:
+			if !ok {
+				return // the daemon went away; the page reconnects
+			}
+			if !changeName(what) || !send("data: "+what+"\n\n") {
+				return
+			}
+		case <-beat.C:
+			if !s.Devices.Still(r.Context(), dev.ID) || !send(": still here\n\n") {
+				return
+			}
+		}
+	}
+}
+
+// changeName reports whether what is a plain word: all that is ever written into the feed.
+func changeName(what string) bool {
+	for _, c := range what {
+		if c < 'a' || c > 'z' {
+			return false
+		}
+	}
+	return what != ""
 }

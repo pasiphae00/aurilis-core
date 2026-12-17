@@ -329,7 +329,8 @@ func New(ctx context.Context, d Deps) (module.Module, *Engine, error) {
 	return module.Module{
 		Name: "standing",
 		Records: []module.Records{{
-			Name: "instructions",
+			Name:  "instructions",
+			About: "Standing instructions: what the assistant does by itself as things arrive, without asking each time.",
 			List: func(ctx context.Context) ([]module.Record, error) {
 				all, err := list(ctx)
 				out := make([]module.Record, len(all))
@@ -351,8 +352,9 @@ func New(ctx context.Context, d Deps) (module.Module, *Engine, error) {
 				return fmt.Errorf("an instruction can't be told to %q", action)
 			},
 		}, {
-			Name: "actions",
-			List: func(ctx context.Context) ([]module.Record, error) { return e.log(ctx, 50) },
+			Name:  "actions",
+			About: "What the standing instructions have done lately, or would have done while rehearsing.",
+			List:  func(ctx context.Context) ([]module.Record, error) { return e.log(ctx, 50) },
 		}},
 		Opening: func(ctx context.Context) string {
 			all, err := list(ctx)
