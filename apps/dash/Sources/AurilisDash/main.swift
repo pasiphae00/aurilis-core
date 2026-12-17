@@ -106,11 +106,15 @@ struct PanelView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(model.lines) { line in
+                        // The owner's own words sit in a box on the right, so a long
+                        // message that wraps is still told apart from a reply.
                         Text(line.text)
                             .font(.callout)
-                            .foregroundStyle(line.who == .owner ? Theme.secondary : Color.primary)
-                            .frame(maxWidth: .infinity, alignment: line.who == .owner ? .trailing : .leading)
                             .textSelection(.enabled)
+                            .padding(line.who == .owner ? 6 : 0)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(line.who == .owner ? Color.primary.opacity(0.08) : Color.clear))
+                            .padding(.leading, line.who == .owner ? 40 : 0)
+                            .frame(maxWidth: .infinity, alignment: line.who == .owner ? .trailing : .leading)
                             .id(line.id)
                     }
                     if let problem = model.problem {
@@ -120,8 +124,14 @@ struct PanelView: View {
                     }
                 }
             }
-            .frame(height: 220)
-            .onChange(of: model.lines.count) { _, _ in
+            .frame(height: 320)
+            // The newest is what is shown: when the panel opens, and whenever what was
+            // said changes, even if the number of lines kept doesn't.
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: model.lines.map(\.text)) { _, _ in
+                if let last = model.lines.last { proxy.scrollTo(last.id, anchor: .bottom) }
+            }
+            .onAppear {
                 if let last = model.lines.last { proxy.scrollTo(last.id, anchor: .bottom) }
             }
         }

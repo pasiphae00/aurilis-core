@@ -204,6 +204,8 @@ func when(at, days string, every int) string {
 			return fmt.Sprintf("every %d hours", every/60)
 		case every == 60:
 			return "every hour"
+		case every == 1:
+			return "every minute"
 		}
 		return fmt.Sprintf("every %d minutes", every)
 	}

@@ -294,7 +294,7 @@ func TestATaskGivenAnEndStopsByItself(t *testing.T) {
 	w := newWorld(t)
 	in := `{"name":"price","text":"Say the price.","every_minutes":1,"for_minutes":3}`
 	said, _ := w.tools["task_create"].Summarize(json.RawMessage(in))
-	if !strings.Contains(said, "every 1 minutes") || !strings.Contains(said, "It stops by itself 3 minutes after you approve it.") {
+	if !strings.Contains(said, "every minute:") || !strings.Contains(said, "It stops by itself 3 minutes after you approve it.") {
 		t.Fatalf("summary = %q", said)
 	}
 	if _, err := w.run("task_create", in); err != nil {
