@@ -659,7 +659,18 @@ func (e *Engine) call(ctx context.Context, source string, r active, itemID json.
 		return "not done: the tool is no longer allowed", false
 	}
 	var input map[string]json.RawMessage
-	if json.Unmarshal([]byte(r.input), &input) != nil || !json.Valid(itemID) {
+	// An item is named by one number or one string. A source can't hand an instruction
+	// a list of them, or anything with structure, to act on at once.
+	var scalar any
+	if json.Unmarshal(itemID, &scalar) != nil {
+		return "not done: the item's id wasn't understood", false
+	}
+	switch scalar.(type) {
+	case float64, string:
+	default:
+		return "not done: the item's id wasn't a number or a string", false
+	}
+	if json.Unmarshal([]byte(r.input), &input) != nil {
 		return "not done: the stored input or the item's id wasn't understood", false
 	}
 	input[field] = fill(t.Schema, field, itemID)

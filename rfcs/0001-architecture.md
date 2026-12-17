@@ -83,6 +83,8 @@ Requirements:
 8. Every rule that matters for safety MUST be enforced in code. The system prompt explains
    the rules so the model can work with them; it enforces none of them.
 9. The stored conversation is append-only (RFC 0006). Nothing a turn did is rewritten later.
+   A turn that fails part-way is marked as failed in the conversation, so its message
+   isn't answered or acted on by a later turn.
 10. The system prompt MUST NOT contain anything that changes between turns (time, state): it
    is the cached prefix. The time rides on each owner message.
 11. A failure in a guard, a job or a tool MUST NOT take the daemon down, and MUST be visible

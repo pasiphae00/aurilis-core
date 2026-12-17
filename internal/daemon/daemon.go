@@ -360,11 +360,31 @@ func (d *Daemon) say(ctx context.Context, text string, codes bool) (string, erro
 	// A bare "yes" answers an approval only on a channel that was shown its code.
 	res, err := d.agent.Receive(ctx, text, codes)
 	if err != nil {
+		// The provider's own words stay in the log: what crosses to a surface is the
+		// daemon's (RFC 0007, rule 7).
+		d.log.Error("daemon: a turn failed", "error", err)
+		err = turnError(err)
 		d.record(ctx, "daemon", "That message failed: "+err.Error())
 		return "", err
 	}
 	d.record(ctx, "assistant", res.Message())
 	return d.mask(ctx, res.Message(), codes), nil
+}
+
+// turnError is why a turn failed, in the daemon's words. A provider's error can repeat
+// what it was sent, or say anything at all.
+func turnError(err error) error {
+	switch {
+	case errors.Is(err, llm.ErrAuth):
+		return errors.New("the model provider refused the daemon's key. Set ANTHROPIC_API_KEY in the daemon's environment or in a .env where it starts, then restart it")
+	case errors.Is(err, llm.ErrRateLimited):
+		return errors.New("the model provider is limiting how fast the daemon may call it. Try again in a minute")
+	case errors.Is(err, llm.ErrUnavailable):
+		return errors.New("the model provider is having trouble. Try again in a minute")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return errors.New("the turn was stopped before it finished")
+	}
+	return errors.New("the model couldn't be reached, or refused the request. The daemon's log has the details")
 }
 
 var (

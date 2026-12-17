@@ -35,12 +35,14 @@ records it keeps, offered to every surface by kind (RFC 0007).
 7. A module MUST NOT read another module's tables.
 8. A module that is off contributes nothing. The model is never offered a tool that can't
    work.
-9. Jobs are plain code on a timer. A job MUST NOT call the model to decide whether to act;
-   it MAY hand the agent an event.
+9. Jobs are plain code on a timer. A job MUST NOT call the conversation's model, or any
+   model with tools, to decide whether to act; it MAY hand the agent an event. The one
+   exception is the question of a standing instruction the owner approved: a model with
+   no tools answers yes or no about one item, under the rules of RFC 0015.
 10. A job that fails or panics is logged, shown in `aurilis status`, and runs again on its
     next tick.
 
-Shipped: `notes` (long-term memory), `reminders`, `modes`.
+Shipped: `notes` (long-term memory), `reminders`, `modes`, `standing` (RFC 0015).
 
 A module is compiled in, so it is trusted to declare its own flags. A tool from anywhere
 else is an extension, and isn't (RFC 0011).

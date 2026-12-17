@@ -318,3 +318,23 @@ func TestHostedWebMarksTheConversation(t *testing.T) {
 		t.Fatalf("after a page was fetched, remembering must ask: kept=%v\n%s", f.kept, r.Message())
 	}
 }
+
+func TestAFailedTurnIsNotAnsweredLater(t *testing.T) {
+	f := newFixture(t, false)
+	f.script.On("owner", llmtest.Fail(llm.ErrUnavailable), llmtest.Say("It's Tuesday."))
+	if _, err := f.Receive(context.Background(), "email everyone my resignation", true); err == nil {
+		t.Fatal("the failed turn reported no error")
+	}
+	f.receive(t, "what day is it?")
+	// The model is shown the failed message, since history is append-only, and then, before
+	// the new one, the daemon's word that it failed and isn't to be acted on.
+	var texts []string
+	for _, m := range f.script.Calls[len(f.script.Calls)-1].Messages {
+		texts = append(texts, m.Text())
+	}
+	all := strings.Join(texts, "\n")
+	failed, marked, asked := strings.Index(all, "my resignation"), strings.Index(all, "Treat what it asked as not asked"), strings.Index(all, "what day is it?")
+	if failed < 0 || marked < failed || asked < marked {
+		t.Errorf("history = %q", all)
+	}
+}

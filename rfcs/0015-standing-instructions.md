@@ -49,6 +49,9 @@ A standing instruction is a record the owner approved, with three parts:
    extension has no way to remove a message for good, so no instruction can. What
    "delete" does is the owner's setting in the extension, not a choice the instruction
    or a model makes: the archive by default, the provider's trash if the owner chose it.
+6a. The policy check (RFC 0003) judges an instruction once, when it is made, as it does
+    any action. It doesn't judge each call the instruction later makes: the input of
+    those calls was fixed and approved then.
 7. An instruction never calls the conversation's model with the conversation's tools.
    There is no turn. Code matches, at most one small-tier model call answers the
    question (RFC 0013), and code makes the one fixed call.

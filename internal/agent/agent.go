@@ -378,7 +378,23 @@ func (a *Agent) turn(ctx context.Context, kind tool.Turn, text string, m marks) 
 	if err := a.append(ctx, c, llm.Message{Role: llm.User, Content: append(opening, llm.TextBlock(text))}); err != nil {
 		return Result{}, err
 	}
-	return a.loop(ctx, r, c)
+	res, err := a.loop(ctx, r, c)
+	if err != nil {
+		a.abandon(ctx, c)
+	}
+	return res, err
+}
+
+// abandon marks a turn that failed part-way. Its message stays in the conversation, which
+// is append-only, and the owner was told it failed. Without this line the model would find
+// that message unanswered on the next turn and answer it then, or act on it, minutes or
+// hours after the owner had given up on it.
+func (a *Agent) abandon(ctx context.Context, c *conv) {
+	ev := llm.TextBlock(a.stamp("[Event, for context only; no reply needed]\nThe turn above failed before it finished, and the owner was told it failed. Treat what it asked as not asked: don't answer it, continue it or act on it unless the owner asks again."))
+	// The turn's own context may be what ended it.
+	if err := a.append(context.WithoutCancel(ctx), c, llm.Message{Role: llm.User, Content: []llm.Block{ev}}); err != nil {
+		a.Log.Error("agent: couldn't mark a failed turn", "error", err)
+	}
 }
 
 // batch is the approvals one turn asked for: one code, one message at the end of the turn.

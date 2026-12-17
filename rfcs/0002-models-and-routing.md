@@ -27,8 +27,8 @@ fallbacks on. Guards default to `claude-haiku-5-5`.
 ## The provider boundary
 
 `llm.Client` is one method, `Complete(ctx, *Request)`. `Request.Purpose` labels what the
-call is for (`owner`, `event`, `task`, `guard.policy`, `guard.facts`) and is how usage is
-attributed.
+call is for (`owner`, `event`, `task`, `approval`, `guard.policy`, `guard.facts`,
+`standing.question`) and is how usage is attributed.
 
 8. Blocks the engine doesn't interpret (thinking, hosted-tool results) are kept as the raw
    JSON the provider returned and replayed byte for byte. The provider checks that history
