@@ -56,7 +56,7 @@ func (f *fakeBackend) Say(_ context.Context, text string) (string, error) {
 	return "reply to " + text, nil
 }
 func (f *fakeBackend) History(context.Context, int) ([]Line, error) {
-	return []Line{{Who: "assistant", Text: `<script>alert(1)</script>`}}, nil
+	return []Line{{Who: "assistant", Text: `<script>alert(1)</script>`}, {Who: "daemon", Text: "Reply yes K7RA to go ahead", About: control.AboutApproval}}, nil
 }
 func (f *fakeBackend) Answer(_ context.Context, approve bool, code, pick string) (string, error) {
 	if code == "" {
@@ -275,6 +275,9 @@ func TestSurface(t *testing.T) {
 	body := w.Body.String()
 	if w.Code != 200 || strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script src="/static/app.js" defer></script>`) || !strings.Contains(body, "&lt;script&gt;") {
 		t.Errorf("chat page: %d %s", w.Code, body)
+	}
+	if strings.Contains(body, "Reply yes") {
+		t.Errorf("an approval request is on the chat page as text beside its buttons: %s", body)
 	}
 	if strings.Contains(body, " onclick") || strings.Contains(body, "javascript:") || strings.Contains(body, " style=") {
 		t.Errorf("the chat page carries script or style of its own: %s", body)

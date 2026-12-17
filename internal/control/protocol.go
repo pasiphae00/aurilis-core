@@ -110,7 +110,13 @@ type Line struct {
 	At   time.Time `json:"at"`
 	Who  string    `json:"who"` // "owner", "assistant" or "daemon"
 	Text string    `json:"text"`
+	// About is "approval" on a line that asks for one, so a surface that shows open
+	// approvals with buttons can leave the line out. Otherwise empty.
+	About string `json:"about,omitempty"`
 }
+
+// AboutApproval marks a transcript line that is an approval request.
+const AboutApproval = "approval"
 
 // Record is one thing the assistant keeps (a note, a reminder), as a surface shows it.
 type Record = module.Record

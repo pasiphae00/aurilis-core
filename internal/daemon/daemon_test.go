@@ -374,9 +374,25 @@ func TestExtension(t *testing.T) {
 	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM reminders`).Scan(&waiting); err != nil || waiting != 0 {
 		t.Errorf("the reminder was saved without the owner: %d (%v)", waiting, err)
 	}
-	var line string
-	if err := d.db.QueryRowContext(ctx, `SELECT text FROM transcript ORDER BY id DESC LIMIT 1`).Scan(&line); err != nil || strings.ContainsAny(line, "\x1b\x07\u202e") {
-		t.Errorf("control characters reached the transcript: %q (%v)", line, err)
+	// The reply and the request are lines of their own: the request is the daemon's, and
+	// marked, so a surface with buttons can leave it out. History hides an open code from
+	// a socket that isn't shown codes, as the reply does.
+	lines, err := d.History(ctx, 2)
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("history = %v (%v)", lines, err)
+	}
+	if lines[0].Who != "assistant" || lines[0].About != "" || !strings.Contains(lines[0].Text, "Set.") || strings.ContainsAny(lines[0].Text, "\x1b\x07\u202e") {
+		t.Errorf("the reply's line = %+v", lines[0])
+	}
+	if lines[1].Who != "daemon" || lines[1].About != control.AboutApproval || !strings.Contains(lines[1].Text, "Needs your OK") {
+		t.Errorf("the request's line = %+v", lines[1])
+	}
+	open, err := d.agent.Pending(ctx)
+	if err != nil || len(open) == 0 {
+		t.Fatalf("pending = %v (%v)", open, err)
+	}
+	if shown := strings.Contains(lines[1].Text, open[0].Code); shown != cfg.Control.ShowCodes {
+		t.Errorf("show_codes is %v but the code's presence in history is %v", cfg.Control.ShowCodes, shown)
 	}
 	if script.Remaining() != 0 {
 		t.Errorf("%d scripted steps unused", script.Remaining())

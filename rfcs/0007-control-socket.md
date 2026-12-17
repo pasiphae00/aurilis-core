@@ -40,7 +40,7 @@ Requests carry `cmd`:
 | `mode` | `mode`, `hours` | `{text}`; no `mode` asks |
 | `checks` | | recent guard results |
 | `listen` | | `{text}`; then `message` lines as they happen |
-| `history` | `max` | what the owner was shown on any surface, oldest first: `at`, `who`, `text` |
+| `history` | `max` | what the owner was shown on any surface, oldest first: `at`, `who`, `text`, `about` |
 | `records` | `name` | one kind of thing the assistant keeps: `id`, `text`, `detail` |
 | `record_add` | `name`, `text` | `{id}` |
 | `record_delete` | `name`, `id` | `{text}` |
@@ -80,6 +80,13 @@ Replies carry `type`: `result` (with `data`), `error` (with `error`), `message` 
     SHOULD watch and not ask on a timer.
 9c. An approval's expiry is sent as an instant (`expires_at`) and, for a surface that
     only prints, as text (`expires`).
+9d. **The transcript in parts.** What a turn produced is recorded as separate lines: the
+    reply as the assistant's, and each thing the daemon's code added (a notice, an
+    approval request) as the daemon's, so no surface shows the model as the author of
+    the daemon's words. A line that asks for an approval carries `about: "approval"`; a
+    surface that shows open approvals with buttons MAY leave such lines out.
+9e. On a socket that isn't shown approval codes, an open approval's code MUST be hidden
+    wherever text crosses: in the answer to `say`, `approve` and `deny`, and in `history`.
 10. In Go, `control.Remote` is the API over the socket, a connection per call, so a long
     turn doesn't hold up anything else.
 
@@ -89,10 +96,8 @@ Replies carry `type`: `result` (with `data`), `error` (with `error`), `message` 
   shown is one setting for the whole socket. A surface on a second device should be able
   to be the one that sees codes while the others don't.
 - **Streaming.** `say` answers when the turn is done.
-- **A reply in parts.** `say` and the transcript carry one text: the reply, the notices
-  and any approval request joined. A surface that shows approvals as buttons shows the
-  request twice. The reply, the notices and the approvals opened should cross as
-  separate fields.
+- **A reply in parts.** The transcript carries the parts as separate lines (rule 9d). The
+  answer to `say` is still one text with the parts joined.
 - **Reaching it from another machine.** See "Future".
 
 ## Future

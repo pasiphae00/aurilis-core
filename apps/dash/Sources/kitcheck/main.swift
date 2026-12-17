@@ -17,7 +17,7 @@ let status = #"{"name":"Aurilis","version":"0.1.0","started":"2026-12-07T04:13:0
 let bare = #"{"name":"Aurilis","version":"0.1.0","started":"2026-12-07T04:13:01.178819-05:00","mode":"standard","approvals":0,"waiting":0,"guards":[],"tools":8,"jobs":[],"today":null}"#
 let approvals = #"[{"code":"K7RA","batch":3,"item":1,"tool":"mail_send","summary":"To: bob@example.com\n\nhi\nAction 0123456789ab","expires":"2026-12-07 04:43 EST","expires_at":"2026-12-07T04:43:00.5-05:00"},{"batch":3,"item":2,"tool":"t","summary":"s","expires":"e"}]"#
 let secrets = #"[{"name":"mail_password","changed":"2026-12-09T16:40:02.123456-05:00","used_by":["mail"]},{"name":"spare","changed":"2026-12-09T16:40:02-05:00","used_by":[]}]"#
-let history = #"[{"at":"2026-12-09T16:17:58.538123-05:00","who":"owner","text":"hello"},{"at":"2026-12-09T16:17:59-05:00","who":"assistant","text":"Hi."}]"#
+let history = #"[{"at":"2026-12-09T16:17:58.538123-05:00","who":"owner","text":"hello"},{"at":"2026-12-09T16:17:59-05:00","who":"assistant","text":"Hi."},{"at":"2026-12-09T16:18:00-05:00","who":"daemon","text":"Needs your OK","about":"approval"}]"#
 let records = #"[{"id":1,"text":"stand up","detail":"2026-12-10 09:00 EST","actions":["pause","switch_on"]},{"id":2,"text":"likes oat milk"}]"#
 let hello = #"{"protocol":1,"version":"0.1.0","name":"Aurilis","timezone":"America/New_York"}"#
 let message = #"{"id":7,"at":"2026-12-07T09:00:00Z","kind":"reminder","text":"⏰ stand up"}"#
@@ -34,7 +34,7 @@ do {
 
     check(s.modes == ["standard", "smart"] && s.records == ["notes", "reminders"], "modes and record kinds")
     let lines = try d.decode([Line].self, from: Data(history.utf8))
-    check(lines.count == 2 && lines[0].who == "owner" && lines[1].text == "Hi.", "history")
+    check(lines.count == 3 && lines[0].who == "owner" && lines[1].text == "Hi." && lines[1].about == nil && lines[2].about == "approval", "history")
     let recs = try d.decode([Record].self, from: Data(records.utf8))
     check(recs.count == 2 && recs[0].detail == "2026-12-10 09:00 EST" && recs[1].detail == nil, "records")
     check(recs[0].actions == ["pause", "switch_on"] && recs[1].actions == nil, "a record's actions")

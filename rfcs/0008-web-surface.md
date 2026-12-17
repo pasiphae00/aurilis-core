@@ -33,7 +33,7 @@ Three areas, and everything new goes under one of them:
 
 | Method and path | Fields | Does |
 |---|---|---|
-| `GET /chat` | | The last 100 lines of the transcript, and what is waiting for an OK |
+| `GET /chat` | | The last 100 lines of the transcript, and what is waiting for an OK. The page leaves out lines that ask for an approval: the buttons say it. JSON carries every line |
 | `POST /chat` | `text` | Sends a message; answers when the turn is done |
 | `GET /ops` | | Status, approvals, checks, reminders, modes, signed-in devices |
 | `POST /ops/approve` | `code`, `pick` | Approves (RFC 0004). A form sends the ticked `item`s and `of`, the number there were |

@@ -70,6 +70,9 @@ public struct Line: Decodable, Equatable {
     public var at: Date
     public var who: String
     public var text: String
+    /// "approval" on a line that asks for one, so a surface that shows open approvals
+    /// with buttons can leave the line out. Absent otherwise.
+    public var about: String?
 }
 
 /// One thing the assistant keeps: a note, a reminder.

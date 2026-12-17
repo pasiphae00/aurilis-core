@@ -514,13 +514,18 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request, status int, pr
 	}
 	approvals, _ := s.Backend.Approvals(r.Context())
 	type row struct{ Who, When, Text string }
-	rows := make([]row, len(lines))
-	for i, l := range lines {
+	rows := make([]row, 0, len(lines))
+	for _, l := range lines {
+		// A request for an approval is on the page as buttons while it is open, and its
+		// words ("reply yes ...") are for a surface that has none.
+		if l.About == control.AboutApproval {
+			continue
+		}
 		who := l.Who
 		if who == "assistant" {
 			who = s.Name
 		}
-		rows[i] = row{who, s.when(l.At), l.Text}
+		rows = append(rows, row{who, s.when(l.At), l.Text})
 	}
 	s.render(w, status, "chat", struct {
 		head

@@ -376,7 +376,7 @@ func (d *Daemon) say(ctx context.Context, text string, codes bool) (string, erro
 		d.record(ctx, "daemon", "That message failed: "+err.Error())
 		return "", err
 	}
-	d.record(ctx, "assistant", res.Message())
+	d.said(ctx, res)
 	return d.mask(ctx, res.Message(), codes), nil
 }
 
@@ -436,7 +436,7 @@ func (d *Daemon) answer(ctx context.Context, approve bool, code, pick string, co
 	if err != nil {
 		return "", err
 	}
-	d.record(ctx, "assistant", res.Message())
+	d.said(ctx, res)
 	return d.mask(ctx, res.Message(), codes), nil
 }
 

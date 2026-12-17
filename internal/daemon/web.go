@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
+	"github.com/pasiphae00/aurilis-core/internal/agent"
 	"github.com/pasiphae00/aurilis-core/internal/control"
 	"github.com/pasiphae00/aurilis-core/internal/module"
 	"github.com/pasiphae00/aurilis-core/internal/store"
@@ -23,13 +25,18 @@ var transcriptMigrations = []string{
   who TEXT NOT NULL CHECK (who IN ('owner','assistant','daemon')),
   text TEXT NOT NULL
 )`,
+	// What a line is about, when a surface might show it another way: 'approval' for a
+	// request it can show as buttons.
+	`ALTER TABLE transcript ADD COLUMN about TEXT NOT NULL DEFAULT ''`,
 }
 
 // record adds a line to the transcript. A failure is logged, never fatal: the turn itself
 // already happened.
-func (d *Daemon) record(ctx context.Context, who, text string) {
+func (d *Daemon) record(ctx context.Context, who, text string) { d.recordAbout(ctx, who, text, "") }
+
+func (d *Daemon) recordAbout(ctx context.Context, who, text, about string) {
 	text = textsafe.Display(text)
-	if _, err := d.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO transcript(at, who, text) VALUES(?, ?, ?)`, store.Millis(time.Now()), who, text); err != nil {
+	if _, err := d.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO transcript(at, who, text, about) VALUES(?, ?, ?, ?)`, store.Millis(time.Now()), who, text, about); err != nil {
 		d.log.Error("daemon: transcript", "error", err)
 	}
 	d.changed.say(control.ChangeTranscript)
@@ -45,12 +52,31 @@ func (d *Daemon) announce(ctx context.Context, kind, text string) error {
 // maxHistory is the most transcript lines one call returns.
 const maxHistory = 1000
 
+// said records what a turn produced, each part as its own line: the reply as the
+// assistant's, and what the daemon's code added as the daemon's, so no surface shows the
+// model as the author of an approval request.
+func (d *Daemon) said(ctx context.Context, res agent.Result) {
+	if strings.TrimSpace(res.Reply) != "" {
+		d.record(ctx, "assistant", res.Reply)
+	}
+	for _, n := range res.Notices {
+		if strings.TrimSpace(n) != "" {
+			d.record(ctx, "daemon", n)
+		}
+	}
+	for _, a := range res.Asks {
+		d.recordAbout(ctx, "daemon", a, control.AboutApproval)
+	}
+}
+
 // History implements control.Backend: the last max lines of the transcript, oldest first.
+// On a socket that isn't shown approval codes, an open approval's code is hidden here as
+// it is in a reply.
 func (d *Daemon) History(ctx context.Context, max int) ([]control.Line, error) {
 	if max <= 0 || max > maxHistory {
 		max = maxHistory
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT at, who, text FROM (SELECT id, at, who, text FROM transcript ORDER BY id DESC LIMIT ?) ORDER BY id`, max)
+	rows, err := d.db.QueryContext(ctx, `SELECT at, who, text, about FROM (SELECT id, at, who, text, about FROM transcript ORDER BY id DESC LIMIT ?) ORDER BY id`, max)
 	if err != nil {
 		return nil, err
 	}
@@ -59,13 +85,27 @@ func (d *Daemon) History(ctx context.Context, max int) ([]control.Line, error) {
 	for rows.Next() {
 		var l control.Line
 		var at int64
-		if err := rows.Scan(&at, &l.Who, &l.Text); err != nil {
+		if err := rows.Scan(&at, &l.Who, &l.Text, &l.About); err != nil {
 			return nil, err
 		}
 		l.At = store.Time(at)
 		out = append(out, l)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !d.cfg.Control.ShowCodes {
+		pending, err := d.agent.Pending(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range out {
+			for _, a := range pending {
+				out[i].Text = strings.ReplaceAll(out[i].Text, a.Code, hidden)
+			}
+		}
+	}
+	return out, nil
 }
 
 func (d *Daemon) kind(name string) (module.Records, error) {

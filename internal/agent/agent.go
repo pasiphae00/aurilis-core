@@ -77,6 +77,10 @@ type Result struct {
 	// Notices are messages the daemon's own code adds after the reply, such as approval
 	// requests. The model didn't write them and can't change them.
 	Notices []string
+	// Asks are the approval requests the turn opened, in the daemon's words. They are
+	// apart from the notices so a surface that shows approvals as buttons needn't show
+	// the request as text too.
+	Asks []string
 }
 
 // Separator goes between the parts of a Result sent as one message.
@@ -85,7 +89,7 @@ const Separator = "\n\n— — —\n"
 // Message is the reply and the notices as one message, so a code is never easy to miss.
 func (r Result) Message() string {
 	var parts []string
-	for _, p := range append([]string{r.Reply}, r.Notices...) {
+	for _, p := range append(append([]string{r.Reply}, r.Notices...), r.Asks...) {
 		if strings.TrimSpace(p) != "" {
 			parts = append(parts, p)
 		}
@@ -412,7 +416,7 @@ func (a *Agent) loop(ctx context.Context, r run, c *conv) (Result, error) {
 	}
 	// After everything else the turn says, so the code is the last thing the owner reads.
 	if b.code != "" {
-		res.Notices = append(res.Notices, approval.Request(b.code, b.items, "in 30 minutes, at "+a.FormatTime(b.expires)))
+		res.Asks = append(res.Asks, approval.Request(b.code, b.items, "in 30 minutes, at "+a.FormatTime(b.expires)))
 		a.lastAsk.at, a.lastAsk.codes = a.Now(), []string{b.code}
 	}
 	return res, nil
