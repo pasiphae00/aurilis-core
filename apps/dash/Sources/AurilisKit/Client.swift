@@ -28,6 +28,9 @@ public final class ControlClient: @unchecked Sendable {
     public let hello: Hello
     /// Called on the reader thread for each unprompted message, once `.listen` is sent.
     public var onMessage: (@Sendable (Message) -> Void)?
+    /// Called on the reader thread with the name of what changed ("transcript",
+    /// "approvals", "records", "status"), once `.watch` is sent.
+    public var onChange: (@Sendable (String) -> Void)?
     /// Called once, on the reader thread, when the connection ends.
     public var onClose: (@Sendable () -> Void)?
 
@@ -116,6 +119,10 @@ public final class ControlClient: @unchecked Sendable {
     private func readLoop() {
         while let line = Self.readLine(fd, &buffer) {
             guard let reply = try? controlDecoder().decode(Reply.self, from: line) else { continue }
+            if reply.type == "change" {
+                if let c = reply.change { onChange?(c) }
+                continue
+            }
             if reply.type == "message" {
                 if let m = reply.message { onMessage?(m) }
                 continue

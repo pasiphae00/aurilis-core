@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/pasiphae00/aurilis-core/internal/control"
@@ -31,6 +32,7 @@ func (d *Daemon) record(ctx context.Context, who, text string) {
 	if _, err := d.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO transcript(at, who, text) VALUES(?, ?, ?)`, store.Millis(time.Now()), who, text); err != nil {
 		d.log.Error("daemon: transcript", "error", err)
 	}
+	d.changed.say(control.ChangeTranscript)
 }
 
 // announce says something to the owner unprompted, on every channel.
@@ -97,6 +99,7 @@ func (d *Daemon) AddRecord(ctx context.Context, kind, text string) (int64, error
 	if r.Add == nil {
 		return 0, errors.New(kind + " can't be added from here")
 	}
+	defer d.changed.say(control.ChangeRecords)
 	// A credential pasted into a note is kept out of it, as out of the conversation.
 	return r.Add(ctx, d.secrets.Scrub(text))
 }
@@ -110,7 +113,29 @@ func (d *Daemon) DeleteRecord(ctx context.Context, kind string, id int64) error 
 	if r.Delete == nil {
 		return errors.New(kind + " can't be deleted from here")
 	}
+	defer d.changed.say(control.ChangeRecords)
 	return r.Delete(ctx, id)
+}
+
+// actionRe is the words a record action may be: nothing else reaches a module.
+var actionRe = regexp.MustCompile(`^[a-z][a-z_]{0,30}$`)
+
+// ActRecord implements control.Backend: one of a record's own actions, done by the owner
+// directly. Like adding and deleting it asks for no approval (RFC 0007, rule 9).
+func (d *Daemon) ActRecord(ctx context.Context, kind string, id int64, action string) error {
+	r, err := d.kind(kind)
+	if err != nil {
+		return err
+	}
+	if r.Act == nil || !actionRe.MatchString(action) {
+		return fmt.Errorf("that can't be done to %s from here", kind)
+	}
+	defer d.changed.say(control.ChangeRecords)
+	if err := r.Act(ctx, id, action); err != nil {
+		return err
+	}
+	_ = d.db.Audit(ctx, time.Now(), "record.act", map[string]any{"kind": kind, "id": id, "action": action})
+	return nil
 }
 
 // webBackend is the client API as the web surface hosted in this process gets it. It is

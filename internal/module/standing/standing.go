@@ -98,6 +98,8 @@ type Deps struct {
 	// couldn't be reached; a reply that isn't an answer comes back as it is, or empty.
 	// Nil: no instruction may ask a question.
 	Ask func(ctx context.Context, system, prompt string, schema json.RawMessage) (string, error)
+	// Changed is called when the record of what instructions did grows. May be nil.
+	Changed func()
 }
 
 // Engine is the running part: the daemon gives it what each poll returned.
@@ -175,6 +177,8 @@ type Instruction struct {
 	Status string `json:"status"`
 	Acted  int64  `json:"acted"`
 	Since  string `json:"since"`
+	// can is what the owner may do to it from a surface.
+	can []string
 }
 
 // sentence is an instruction in the owner's words, built from its stored parts. An empty
@@ -234,6 +238,14 @@ func New(ctx context.Context, d Deps) (module.Module, *Engine, error) {
 				return nil, err
 			}
 			i.Text = sentence(source, sender, question, toolName, json.RawMessage(input))
+			switch {
+			case i.Status == "paused":
+				i.can = []string{"resume"}
+			case rehearsing:
+				i.can = []string{"switch_on", "pause"}
+			default:
+				i.can = []string{"pause"}
+			}
 			if rehearsing && i.Status == "active" {
 				i.Status = "rehearsing: it records what it would do and does nothing"
 			}
@@ -252,6 +264,28 @@ func New(ctx context.Context, d Deps) (module.Module, *Engine, error) {
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return fmt.Errorf("no standing instruction %d", id)
+		}
+		return nil
+	}
+	pause := func(ctx context.Context, id int64) error {
+		res, err := d.DB.ExecContext(ctx, `UPDATE standing SET status = 'paused', why = 'you paused it' WHERE id = ? AND status = 'active'`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("no active standing instruction %d", id)
+		}
+		return nil
+	}
+	// resume starts an instruction acting: one that was paused, or one that is rehearsing.
+	// What arrived while it was paused stays as it is: the cursor moved on.
+	resume := func(ctx context.Context, id int64) error {
+		res, err := d.DB.ExecContext(ctx, `UPDATE standing SET status = 'active', why = '', rehearsing = 0 WHERE id = ? AND (status = 'paused' OR (status = 'active' AND rehearsing = 1))`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("no standing instruction %d that is paused or rehearsing", id)
 		}
 		return nil
 	}
@@ -300,11 +334,22 @@ func New(ctx context.Context, d Deps) (module.Module, *Engine, error) {
 				all, err := list(ctx)
 				out := make([]module.Record, len(all))
 				for i, s := range all {
-					out[i] = module.Record{ID: s.ID, Text: s.Text, Detail: fmt.Sprintf("%s · acted %d times · since %s", s.Status, s.Acted, s.Since)}
+					out[i] = module.Record{ID: s.ID, Text: s.Text, Detail: fmt.Sprintf("%s · acted %d times · since %s", s.Status, s.Acted, s.Since), Actions: s.can}
 				}
 				return out, err
 			},
 			Delete: stop,
+			// The owner does these directly, from a surface, so none asks for approval:
+			// there is no model in between (RFC 0007, rule 9).
+			Act: func(ctx context.Context, id int64, action string) error {
+				switch action {
+				case "pause":
+					return pause(ctx, id)
+				case "resume", "switch_on":
+					return resume(ctx, id)
+				}
+				return fmt.Errorf("an instruction can't be told to %q", action)
+			},
 		}, {
 			Name: "actions",
 			List: func(ctx context.Context) ([]module.Record, error) { return e.log(ctx, 50) },
@@ -392,12 +437,8 @@ func New(ctx context.Context, d Deps) (module.Module, *Engine, error) {
 				OwnerOnly:   true,
 				Evidence:    tool.State,
 				Run: func(ctx context.Context, in idIn, _ tool.Call) (any, error) {
-					res, err := d.DB.ExecContext(ctx, `UPDATE standing SET status = 'paused', why = 'you paused it' WHERE id = ? AND status = 'active'`, in.ID)
-					if err != nil {
+					if err := pause(ctx, in.ID); err != nil {
 						return nil, err
-					}
-					if n, _ := res.RowsAffected(); n == 0 {
-						return nil, fmt.Errorf("no active standing instruction %d", in.ID)
 					}
 					return map[string]any{"paused": true}, nil
 				},
@@ -424,13 +465,8 @@ func New(ctx context.Context, d Deps) (module.Module, *Engine, error) {
 					return fmt.Sprintf("Start standing instruction #%d acting. There is no such instruction, so this will fail.", in.ID)
 				},
 				Run: func(ctx context.Context, in idIn, _ tool.Call) (any, error) {
-					// What arrived while it was paused stays as it is: the cursor moved on.
-					res, err := d.DB.ExecContext(ctx, `UPDATE standing SET status = 'active', why = '', rehearsing = 0 WHERE id = ? AND (status = 'paused' OR (status = 'active' AND rehearsing = 1))`, in.ID)
-					if err != nil {
+					if err := resume(ctx, in.ID); err != nil {
 						return nil, err
-					}
-					if n, _ := res.RowsAffected(); n == 0 {
-						return nil, fmt.Errorf("no standing instruction %d that is paused or rehearsing", in.ID)
 					}
 					return map[string]any{"acting": true, "applies_to": "what arrives from now on"}, nil
 				},
@@ -570,6 +606,9 @@ func (e *Engine) act(ctx context.Context, source string, r active, it item) erro
 	record := func(what string, ok bool, outcome string) error {
 		_, err := e.d.DB.ExecContext(ctx, `INSERT INTO standing_log(standing_id, item, about, ok, what, outcome, at) VALUES(?, ?, ?, ?, ?, ?, ?)`,
 			r.id, id, about, ok, what, textsafe.Clip(textsafe.OneLine(outcome), 300), store.Millis(now))
+		if err == nil && e.d.Changed != nil {
+			e.d.Changed()
+		}
 		return err
 	}
 	if r.question != "" {

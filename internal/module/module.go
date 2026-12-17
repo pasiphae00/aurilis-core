@@ -29,6 +29,9 @@ type Record struct {
 	ID     int64  `json:"id"`
 	Text   string `json:"text"`
 	Detail string `json:"detail,omitempty"` // a line beside the text: when a reminder is due
+	// Actions are what the owner can do to this one from a surface, beyond deleting it:
+	// "pause", "resume". Lower-case words, with _ for a space.
+	Actions []string `json:"actions,omitempty"`
 }
 
 // Records is one kind of thing a module keeps ("notes", "reminders"), offered to every
@@ -40,4 +43,6 @@ type Records struct {
 	// Add and Delete are nil when the owner can't do that to this kind from a surface.
 	Add    func(ctx context.Context, text string) (int64, error)
 	Delete func(ctx context.Context, id int64) error
+	// Act does one of a record's Actions to it. Nil when the kind has none.
+	Act func(ctx context.Context, id int64, action string) error
 }

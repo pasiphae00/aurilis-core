@@ -41,6 +41,7 @@ What it keeps
   aurilis records notes              list one kind
   aurilis records notes add TEXT     add to it yourself
   aurilis records notes delete ID    delete one, by the number in the list
+  aurilis records KIND ACTION ID     do what a record offers in [brackets]: pause, resume
 
 How it runs
   aurilis status                     mode, guards, extensions, jobs, today's tokens
@@ -475,8 +476,20 @@ func records(c *control.Client, cmd command, _ io.Reader, out io.Writer) error {
 			}
 			_, err = fmt.Fprintf(out, "Deleted %d from %s.\n", id, kind)
 			return err
+		case len(rest) == 1:
+			// Anything else is one of the record's own actions: the daemon knows which.
+			id, err := strconv.ParseInt(rest[0], 10, 64)
+			if err != nil {
+				return fmt.Errorf("%s takes the number from `aurilis records %s`", verb, kind)
+			}
+			action := strings.ReplaceAll(verb, "-", "_")
+			if err := c.Do(control.Request{Cmd: control.CmdRecordAct, Name: kind, ID: id, Action: action}, nil); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(out, "Done: %s %d in %s.\n", verb, id, kind)
+			return err
 		}
-		return fmt.Errorf("use: aurilis records %[1]s, aurilis records %[1]s add TEXT, or aurilis records %[1]s delete ID", kind)
+		return fmt.Errorf("use: aurilis records %[1]s, aurilis records %[1]s add TEXT, aurilis records %[1]s delete ID, or aurilis records %[1]s ACTION ID", kind)
 	}
 	var list []control.Record
 	if err := c.Do(control.Request{Cmd: control.CmdRecords, Name: kind}, &list); err != nil {
@@ -491,6 +504,9 @@ func records(c *control.Client, cmd command, _ io.Reader, out io.Writer) error {
 			fmt.Fprintf(&b, "%s %s", cmd.dim(fmt.Sprintf("%3d.", r.ID)), strings.ReplaceAll(r.Text, "\n", " "))
 			if r.Detail != "" {
 				b.WriteString(cmd.dim(" (" + r.Detail + ")"))
+			}
+			if len(r.Actions) > 0 {
+				b.WriteString(cmd.dim(" [" + strings.ReplaceAll(strings.Join(r.Actions, ", "), "_", "-") + "]"))
 			}
 			b.WriteString("\n")
 		}

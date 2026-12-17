@@ -112,3 +112,38 @@ func (r Remote) AddRecord(ctx context.Context, kind, text string) (int64, error)
 func (r Remote) DeleteRecord(ctx context.Context, kind string, id int64) error {
 	return r.do(ctx, Request{Cmd: CmdRecordDelete, Name: kind, ID: id}, nil)
 }
+
+// ActRecord does one of a record's own actions to it.
+func (r Remote) ActRecord(ctx context.Context, kind string, id int64, action string) error {
+	return r.do(ctx, Request{Cmd: CmdRecordAct, Name: kind, ID: id, Action: action}, nil)
+}
+
+// Watch reports what changes, by name, over a connection of its own, until cancel is
+// called or the daemon goes away; the channel is closed then.
+func (r Remote) Watch(ctx context.Context) (<-chan string, func()) {
+	out := make(chan string, 16)
+	c, err := Dial(r.Socket)
+	if err != nil {
+		close(out)
+		return out, func() {}
+	}
+	c.OnChange = func(what string) {
+		select {
+		case out <- what:
+		default: // a reader that is behind will ask again anyway
+		}
+	}
+	go func() {
+		defer close(out)
+		if c.Do(Request{Cmd: CmdWatch}, nil) != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			c.Close()
+		case <-c.done:
+		}
+		<-c.done
+	}()
+	return out, func() { c.Close() }
+}

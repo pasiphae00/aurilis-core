@@ -44,12 +44,14 @@ Requests carry `cmd`:
 | `records` | `name` | one kind of thing the assistant keeps: `id`, `text`, `detail` |
 | `record_add` | `name`, `text` | `{id}` |
 | `record_delete` | `name`, `id` | `{text}` |
+| `record_act` | `name`, `id`, `action` | `{text}`. One of the record's own actions |
+| `watch` | | `{text}`; then `change` lines as things change |
 | `secrets` | | saved credentials: name, when changed, which extensions are given it |
 | `secret_set` | `name`, `value` | `{text}`. The value is never sent back (RFC 0012) |
 | `secret_delete` | `name` | `{text}` |
 
-Replies carry `type`: `result` (with `data`), `error` (with `error`), or `message` (with
-`message`, only after `listen`).
+Replies carry `type`: `result` (with `data`), `error` (with `error`), `message` (with
+`message`, only after `listen`), or `change` (with `change`, only after `watch`).
 
 5. Commands on one connection are answered in order, one at a time.
 6. The protocol number changes only when an existing message changes meaning. New commands
@@ -63,6 +65,21 @@ Replies carry `type`: `result` (with `data`), `error` (with `error`), or `messag
    without knowing the module behind it; a kind that can't be added to or deleted from
    says so. These are the owner's own acts, with no model in between, so none asks for
    approval.
+9a. **A record's actions.** A record MAY list actions the owner can take on it (`pause`,
+    `resume`, `switch_on`): lower-case words a surface shows as buttons without knowing
+    what they mean. `record_act` does one. Like adding and deleting, it is the owner's
+    own act and asks for no approval, including one that starts something acting
+    unattended: the approval exists to put the owner between the model and the world,
+    and here there is no model. `status` says, per kind, whether it can be added to and
+    deleted from (`kinds`).
+9b. **Changes.** After `watch` the daemon sends a `change` line whenever something a
+    surface might be showing changes: `transcript`, `approvals`, `records` or `status`.
+    A line names what to ask for again and carries nothing of it, so it is the same for
+    every surface, whatever that surface is allowed to see. A surface that falls behind
+    can miss a line; it MUST treat a line as "ask again", never as a count. A surface
+    SHOULD watch and not ask on a timer.
+9c. An approval's expiry is sent as an instant (`expires_at`) and, for a surface that
+    only prints, as text (`expires`).
 10. In Go, `control.Remote` is the API over the socket, a connection per call, so a long
     turn doesn't hold up anything else.
 
@@ -72,6 +89,10 @@ Replies carry `type`: `result` (with `data`), `error` (with `error`), or `messag
   shown is one setting for the whole socket. A surface on a second device should be able
   to be the one that sees codes while the others don't.
 - **Streaming.** `say` answers when the turn is done.
+- **A reply in parts.** `say` and the transcript carry one text: the reply, the notices
+  and any approval request joined. A surface that shows approvals as buttons shows the
+  request twice. The reply, the notices and the approvals opened should cross as
+  separate fields.
 - **Reaching it from another machine.** See "Future".
 
 ## Future

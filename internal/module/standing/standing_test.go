@@ -452,3 +452,62 @@ func TestTheStartOfARelayedAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestTheOwnerActsOnAnInstructionDirectly(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	m, _, err := New(ctx, Deps{
+		DB: db, Now: func() time.Time { return now }, Format: func(time.Time) string { return "now" },
+		Tool:    func(string) (tool.Tool, bool) { return tool.Tool{}, true },
+		Allowed: func() map[string][]Allowed { return map[string][]Allowed{"mail": {{Tool: "mail_move", Field: "ids"}}} },
+		Tell:    func(context.Context, string) error { return nil },
+		Ask:     func(context.Context, string, string, json.RawMessage) (string, error) { return "", nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var create tool.Tool
+	for _, tl := range m.Tools {
+		if tl.Name == "standing_create" {
+			create = tl
+		}
+	}
+	if _, err := create.Run(ctx, json.RawMessage(promoOnly), tool.Call{Turn: tool.Owner, Now: now}); err != nil {
+		t.Fatal(err)
+	}
+	kind := m.Records[0]
+	offered := func() string {
+		list, err := kind.List(ctx)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("list = %+v, %v", list, err)
+		}
+		return strings.Join(list[0].Actions, " ")
+	}
+	// Each state offers what makes sense in it, and nothing else is accepted.
+	for _, step := range []struct{ before, action, after string }{
+		{"switch_on pause", "pause", "resume"},
+		{"resume", "resume", "pause"},
+		{"pause", "pause", "resume"},
+	} {
+		if got := offered(); got != step.before {
+			t.Fatalf("offered %q, want %q", got, step.before)
+		}
+		if err := kind.Act(ctx, 1, step.action); err != nil {
+			t.Fatal(err)
+		}
+		if got := offered(); got != step.after {
+			t.Fatalf("after %s: offered %q, want %q", step.action, got, step.after)
+		}
+	}
+	if err := kind.Act(ctx, 1, "pause"); err == nil {
+		t.Error("paused one that was paused")
+	}
+	if err := kind.Act(ctx, 1, "delete_everything"); err == nil {
+		t.Error("an unknown action was accepted")
+	}
+}

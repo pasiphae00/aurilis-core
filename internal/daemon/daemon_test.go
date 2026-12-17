@@ -82,10 +82,45 @@ func TestEndToEnd(t *testing.T) {
 		return out.String()
 	}
 
+	// A surface that is watching hears what changes, by name, and nothing of what it is.
+	watcher, err := control.Dial(cfg.Control.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Close()
+	heard := make(chan string, 64)
+	watcher.OnChange = func(what string) { heard <- what }
+	if err := watcher.Do(control.Request{Cmd: control.CmdWatch}, nil); err != nil {
+		t.Fatal(err)
+	}
+	hears := func(want string) {
+		t.Helper()
+		for {
+			select {
+			case got := <-heard:
+				if got == want {
+					return
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("a watcher never heard that %s changed", want)
+			}
+		}
+	}
+
 	// A message in, a tool call, a reply out.
 	script.On("owner", llmtest.Call("note_save", map[string]string{"text": "likes oat milk"}), llmtest.Say("Noted."))
 	if got := run("chat", "remember I like oat milk"); got != "Noted.\n" {
 		t.Fatalf("chat = %q", got)
+	}
+	hears(control.ChangeTranscript)
+	hears(control.ChangeRecords)
+	// A record's own actions are done directly; a kind with none says so, and what is
+	// asked for is a plain word or nothing.
+	for _, args := range [][]string{{"records", "notes", "pause", "1"}, {"records", "instructions", "pause", "99"}, {"records", "instructions", "Drop Table", "1"}} {
+		var out, errb bytes.Buffer
+		if code := cli.Run(args, func(k string) string { return map[string]string{"AURILIS_HOME": home}[k] }, strings.NewReader(""), &out, &errb); code == 0 {
+			t.Errorf("aurilis %v worked: %s", args, out.String())
+		}
 	}
 	// The first turn of a fresh conversation opens with the saved notes.
 	if first := script.Calls[0].Messages[0].Content[0].Text; !strings.Contains(first, "Saved notes: none yet.") {

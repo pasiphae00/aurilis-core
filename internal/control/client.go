@@ -25,6 +25,9 @@ type Client struct {
 	// OnMessage receives what the daemon says unprompted, once CmdListen has been sent.
 	// It is called from the reader goroutine. Set it before sending CmdListen.
 	OnMessage func(channel.Message)
+	// OnChange receives the name of what changed, once CmdWatch has been sent. The same
+	// rules as OnMessage.
+	OnChange func(string)
 }
 
 // Dial connects to the socket at path, turning the common failures into what to do about them.
@@ -69,6 +72,12 @@ func (c *Client) loop() {
 		if r.Type == TypeMessage {
 			if c.OnMessage != nil && r.Message != nil {
 				c.OnMessage(*r.Message)
+			}
+			continue
+		}
+		if r.Type == TypeChange {
+			if c.OnChange != nil {
+				c.OnChange(r.Change)
 			}
 			continue
 		}

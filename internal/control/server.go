@@ -30,6 +30,9 @@ type Backend interface {
 	Records(ctx context.Context, kind string) ([]Record, error)
 	AddRecord(ctx context.Context, kind, text string) (int64, error)
 	DeleteRecord(ctx context.Context, kind string, id int64) error
+	ActRecord(ctx context.Context, kind string, id int64, action string) error
+	// Watch reports what changes, by name (ChangeTranscript...), until cancel is called.
+	Watch(ctx context.Context) (changes <-chan string, cancel func())
 	Secrets(ctx context.Context) ([]Secret, error)
 	SetSecret(ctx context.Context, name, value string) (string, error)
 	DeleteSecret(ctx context.Context, name string) (string, error)
@@ -134,7 +137,7 @@ func (s *Server) serve(ctx context.Context, c net.Conn) {
 	if send(result(s.Backend.Hello())) != nil {
 		return
 	}
-	listening := false
+	listening, watching := false, false
 	sc := bufio.NewScanner(c)
 	sc.Buffer(make([]byte, 64<<10), MaxLine)
 	for sc.Scan() {
@@ -175,6 +178,30 @@ func (s *Server) serve(ctx context.Context, c net.Conn) {
 		case CmdRecordDelete:
 			err = s.Backend.DeleteRecord(ctx, req.Name, req.ID)
 			out = Text{"deleted"}
+		case CmdRecordAct:
+			err = s.Backend.ActRecord(ctx, req.Name, req.ID, req.Action)
+			out = Text{"done"}
+		case CmdWatch:
+			if watching {
+				err = errors.New("already watching")
+				break
+			}
+			changes, stop := s.Backend.Watch(ctx)
+			watching = true
+			defer stop()
+			go func() {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case what := <-changes:
+						if send(Reply{Type: TypeChange, Change: what}) != nil {
+							return
+						}
+					}
+				}
+			}()
+			out = Text{"watching"}
 		case CmdSecrets:
 			out, err = s.Backend.Secrets(ctx)
 		case CmdSecretSet:

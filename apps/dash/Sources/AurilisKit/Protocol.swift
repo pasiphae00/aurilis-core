@@ -18,8 +18,10 @@ public struct Request: Encodable {
     public var name: String?
     public var max: Int?
     public var id: Int?
+    public var action: String?
 
-    public init(cmd: String, text: String? = nil, code: String? = nil, pick: String? = nil, mode: String? = nil, hours: Double? = nil, name: String? = nil, max: Int? = nil, id: Int? = nil) {
+    public init(cmd: String, text: String? = nil, code: String? = nil, pick: String? = nil, mode: String? = nil, hours: Double? = nil, name: String? = nil, max: Int? = nil, id: Int? = nil, action: String? = nil) {
+        self.action = action
         self.cmd = cmd
         self.text = text
         self.code = code
@@ -39,6 +41,10 @@ public struct Request: Encodable {
     /// typed at a terminal that doesn't show it.
     public static let secrets = Request(cmd: "secrets")
     public static let listen = Request(cmd: "listen")
+    /// Starts the feed of what has changed; see `ControlClient.onChange`.
+    public static let watch = Request(cmd: "watch")
+    /// One of a record's own actions, as `Record.actions` lists them.
+    public static func actRecord(_ kind: String, id: Int, action: String) -> Request { Request(cmd: "record_act", name: kind, id: id, action: action) }
     /// The last `max` things the owner was shown on any surface, oldest first.
     public static func history(max: Int) -> Request { Request(cmd: "history", max: max) }
     /// One kind of thing the assistant keeps, as `Status.records` lists them.
@@ -71,6 +77,16 @@ public struct Record: Decodable, Equatable, Identifiable {
     public var id: Int
     public var text: String
     public var detail: String?
+    /// What the owner can do to this one besides delete it: "pause", "resume". Absent
+    /// when there is nothing.
+    public var actions: [String]?
+}
+
+/// One kind of record, and what a surface may do with it besides list it.
+public struct Kind: Decodable, Equatable {
+    public var name: String
+    public var add: Bool
+    public var delete: Bool
 }
 
 /// The answer to record_add.
@@ -100,8 +116,15 @@ public struct Approval: Decodable, Identifiable, Equatable {
     public var tool: String
     public var summary: String
     public var expires: String
+    /// The same moment as an instant. Absent from an older daemon.
+    public var expiresAt: Date?
 
     public var id: String { "\(batch).\(item)" }
+
+    enum CodingKeys: String, CodingKey {
+        case code, batch, item, tool, summary, expires
+        case expiresAt = "expires_at"
+    }
 }
 
 public struct JobState: Decodable, Equatable {
@@ -168,6 +191,8 @@ public struct Status: Decodable, Equatable {
     /// an older daemon.
     public var modes: [String]?
     public var records: [String]?
+    /// The same kinds, with what can be done to each. Absent from an older daemon.
+    public var kinds: [Kind]?
     public var tools: Int
     public var jobs: [JobState]
     /// Absent when no extension is configured.
@@ -190,6 +215,7 @@ struct Reply: Decodable {
     var data: AnyJSON?
     var error: String?
     var message: Message?
+    var change: String?
 }
 
 /// A JSON value kept as it arrived, to decode once its type is known.

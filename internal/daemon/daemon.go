@@ -57,6 +57,7 @@ type Daemon struct {
 	polls   []poll // extension tools the daemon asks for what is new (RFC 0015)
 	secrets *secret.Store
 	records map[string]module.Records // what modules keep, by kind
+	changed changes                   // what surfaces that are watching are told
 }
 
 // New builds the daemon: it opens the database and assembles every part, but starts
@@ -126,6 +127,7 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 		// The model wrote the text earlier, perhaps after reading a stranger's: it comes
 		// back as data, not as the daemon's own words.
 		d.agent.Note(ctx, "A reminder came due and was sent to the owner:\n"+textsafe.Wrap("reminder", text))
+		d.changed.say(control.ChangeRecords)
 		return nil
 	}})
 	if err != nil {
@@ -143,6 +145,7 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 		Ask: func(ctx context.Context, system, prompt string, schema json.RawMessage) (string, error) {
 			return d.ask(ctx, client, "small", "standing.question", system, prompt, schema)
 		},
+		Changed: func() { d.changed.say(control.ChangeRecords) },
 	})
 	if err != nil {
 		return nil, err
@@ -206,6 +209,9 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 		notices, err := d.agent.Expired(ctx)
 		for _, n := range notices {
 			err = errors.Join(err, d.announce(ctx, "notice", n))
+		}
+		if len(notices) > 0 {
+			d.changed.say(control.ChangeApprovals)
 		}
 		return err
 	}})
@@ -357,6 +363,9 @@ func (d *Daemon) say(ctx context.Context, text string, codes bool) (string, erro
 	// A credential pasted into the conversation goes no further than this line.
 	text = d.secrets.Scrub(text)
 	d.record(ctx, "owner", text)
+	// A turn can open or answer approvals and change what is kept, whether or not it
+	// ends well.
+	defer d.changed.say(control.ChangeApprovals, control.ChangeRecords)
 	// A bare "yes" answers an approval only on a channel that was shown its code.
 	res, err := d.agent.Receive(ctx, text, codes)
 	if err != nil {
@@ -404,6 +413,7 @@ func (d *Daemon) answer(ctx context.Context, approve bool, code, pick string, co
 		return "", errors.New("that isn't an approval code")
 	}
 	code = strings.ToUpper(code)
+	defer d.changed.say(control.ChangeApprovals, control.ChangeRecords)
 	if !approve {
 		if pick != "" {
 			return "", errors.New("deny cancels the whole batch")
@@ -444,6 +454,7 @@ func (d *Daemon) Mode(ctx context.Context, mode string, hours float64) (string, 
 	if err != nil {
 		return "", err
 	}
+	d.changed.say(control.ChangeStatus)
 	return route.Describe(s, p, d.format), nil
 }
 
@@ -459,7 +470,7 @@ func (d *Daemon) approvals(ctx context.Context, codes bool) ([]control.Approval,
 	}
 	out := []control.Approval{}
 	for _, a := range pending {
-		ap := control.Approval{Batch: a.Batch, Item: a.Item, Tool: a.Tool, Summary: a.Summary, Expires: d.format(a.ExpiresAt)}
+		ap := control.Approval{Batch: a.Batch, Item: a.Item, Tool: a.Tool, Summary: a.Summary, Expires: d.format(a.ExpiresAt), ExpiresAt: a.ExpiresAt}
 		if codes {
 			ap.Code = a.Code
 		}
@@ -504,6 +515,10 @@ func (d *Daemon) Status(ctx context.Context) (control.Status, error) {
 		st.Records = append(st.Records, kind)
 	}
 	sort.Strings(st.Records)
+	for _, kind := range st.Records {
+		r := d.records[kind]
+		st.Kinds = append(st.Kinds, control.Kind{Name: kind, Add: r.Add != nil, Delete: r.Delete != nil})
+	}
 	for _, e := range d.exts {
 		s := e.State()
 		for _, name := range d.cfg.Extensions[s.Name].Secrets {

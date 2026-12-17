@@ -33,7 +33,9 @@ A standing instruction is a record the owner approved, with three parts:
 2. Making or changing one always asks for approval, whatever the session holds. The
    request is built by code (RFC 0004, rule 4) and reads as a sentence: when, which,
    then. The owner approves the instruction, and by that every action it will take.
-3. Instructions are listed, paused and deleted from any surface, without the model.
+3. Instructions are listed, paused, resumed, switched on and deleted from any surface,
+   without the model (RFC 0007, rule 9a). Asked of the assistant instead, resuming and
+   switching on are approved.
 
 ## What it may do
 
@@ -131,10 +133,7 @@ sometimes be wrong, and sometimes be lied to.
    whoever it is from" asks a model about every message and wants a spending limit
    first.
 3. Other conditions checked by code: a header, the subject.
-4. Pausing and resuming from a surface without the model (rule 3). A surface lists and
-   stops instructions; pausing, resuming and switching a rehearsal on are asked of the
-   assistant, and the last two are approved.
-5. The brief (rule 15); the record itself is kept and shown.
+4. The brief (rule 15); the record itself is kept and shown.
 
 ## Open
 

@@ -42,6 +42,10 @@ const (
 	CmdRecords      = "records"       // Name: a kind of record, as Status lists them
 	CmdRecordAdd    = "record_add"    // Name, Text
 	CmdRecordDelete = "record_delete" // Name, ID
+	CmdRecordAct    = "record_act"    // Name, ID, Action: one of the record's own actions
+	// CmdWatch starts a feed of what has changed, so a surface knows when to ask again
+	// without asking on a timer.
+	CmdWatch = "watch"
 	// Credentials (RFC 0012). A value travels this way only, and never comes back.
 	CmdSecrets      = "secrets"       // the saved credentials, by name
 	CmdSecretSet    = "secret_set"    // Name, Value
@@ -60,6 +64,8 @@ type Request struct {
 	Value string  `json:"value,omitempty"`
 	Max   int     `json:"max,omitempty"`
 	ID    int64   `json:"id,omitempty"`
+	// Action is one of a record's actions, as the record lists them.
+	Action string `json:"action,omitempty"`
 }
 
 // Reply types.
@@ -68,6 +74,16 @@ const (
 	TypeResult  = "result"  // a command's answer, in Data
 	TypeError   = "error"   // a command failed: Error says why
 	TypeMessage = "message" // something the daemon said unprompted (after CmdListen): Message
+	TypeChange  = "change"  // something changed (after CmdWatch): Change says what
+)
+
+// What a change line can name. It says what to ask for again and carries nothing of it,
+// so it is the same for a surface that is shown approval codes and one that isn't.
+const (
+	ChangeTranscript = "transcript" // history: something was said
+	ChangeApprovals  = "approvals"  // approvals: one opened, was answered or lapsed
+	ChangeRecords    = "records"    // records: something the assistant keeps changed
+	ChangeStatus     = "status"     // status: the mode
 )
 
 // Reply is one line from the daemon.
@@ -76,6 +92,7 @@ type Reply struct {
 	Data    json.RawMessage  `json:"data,omitempty"`
 	Error   string           `json:"error,omitempty"`
 	Message *channel.Message `json:"message,omitempty"`
+	Change  string           `json:"change,omitempty"`
 }
 
 // Hello opens a connection.
@@ -116,7 +133,16 @@ type Approval struct {
 	Item    int    `json:"item"`
 	Tool    string `json:"tool"`
 	Summary string `json:"summary"`
-	Expires string `json:"expires"`
+	Expires string `json:"expires"` // as text, in the owner's zone, for a surface that only prints
+	// ExpiresAt is the same moment as an instant, like every other time on the socket.
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// Kind is one kind of record, and what a surface may do with it besides list it.
+type Kind struct {
+	Name   string `json:"name"`
+	Add    bool   `json:"add"`    // the owner can add one
+	Delete bool   `json:"delete"` // the owner can delete one
 }
 
 // Secret is a saved credential: its name, when it last changed and which extensions are
@@ -138,6 +164,7 @@ type Status struct {
 	Guards    []string      `json:"guards"`    // the checks that are on
 	Modes     []string      `json:"modes"`     // the modes the conversation can run in
 	Records   []string      `json:"records"`   // the kinds of record kept: "notes", "reminders"
+	Kinds     []Kind        `json:"kinds"`     // the same kinds, with what can be done to each
 	Tools     int           `json:"tools"`
 	Jobs      []sched.State `json:"jobs"`
 	// Extensions are the programs that add tools (RFC 0011), and how each is doing.
