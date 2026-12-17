@@ -88,6 +88,7 @@ func (d *Daemon) standingAllowed() map[string][]standing.Allowed {
 		if e.Poll == "" {
 			continue
 		}
+		out[name] = []standing.Allowed{}
 		for t, trust := range e.Tools {
 			if trust.Standing != "" {
 				out[name] = append(out[name], standing.Allowed{Tool: name + "_" + t, Field: trust.Standing})

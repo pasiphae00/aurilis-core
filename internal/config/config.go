@@ -41,6 +41,7 @@ func (d Duration) D() time.Duration { return time.Duration(d) }
 type Config struct {
 	Assistant Assistant       `toml:"assistant"`
 	Modes     map[string]Mode `toml:"modes"`
+	Tiers     Tiers           `toml:"tiers"`
 	Guard     Guard           `toml:"guard"`
 	Session   Session         `toml:"session"`
 	Web       Web             `toml:"web"`
@@ -69,6 +70,24 @@ type Mode struct {
 	Advisor   string   `toml:"advisor"`   // a stronger model consulted mid-turn; "" for none
 	Fallbacks bool     `toml:"fallbacks"` // re-serve a declined request on another model
 	Lapse     Duration `toml:"lapse"`     // back to the default mode after this long
+}
+
+// Tiers maps the three sizes of model that code asks for to models (RFC 0013). Work
+// outside the conversation names a tier, never a model. A tier left empty is the default
+// mode's model.
+type Tiers struct {
+	Small    string `toml:"small"`
+	Standard string `toml:"standard"`
+	Large    string `toml:"large"`
+}
+
+// Tier is the model for a tier: "small", "standard" or "large".
+func (c Config) Tier(name string) string {
+	m := map[string]string{"small": c.Tiers.Small, "standard": c.Tiers.Standard, "large": c.Tiers.Large}[name]
+	if m == "" {
+		m = c.Modes[c.Assistant.DefaultMode].Model
+	}
+	return m
 }
 
 // Guard configures the checks (RFC 0003).
@@ -158,6 +177,7 @@ func Default() Config {
 		Modes: map[string]Mode{
 			"standard": {Model: "claude-opus-5-5", Effort: "medium", Fallbacks: true},
 		},
+		Tiers: Tiers{Small: "claude-haiku-5-5"},
 		Guard: Guard{
 			Policy: Check{Enabled: true, Model: "claude-haiku-5-5", Timeout: Duration(15 * time.Second)},
 			Facts:  Check{Enabled: true, Model: "claude-haiku-5-5", Timeout: Duration(8 * time.Second)},

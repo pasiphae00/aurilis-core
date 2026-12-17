@@ -2,8 +2,10 @@
 
 Status: draft
 
-Nothing here is built. RFC 0002 describes the code as it is; when this is accepted, the
-parts of RFC 0002 it changes are changed in the same commits.
+Built: the three tiers as configuration (`[tiers]`), used by one caller, the question of
+a standing instruction (RFC 0015). Nothing else here is built. RFC 0002 describes the
+code as it is; when this is accepted, the parts of RFC 0002 it changes are changed in the
+same commits.
 
 Today every model call goes to one provider. Its outage, its rate limit or its spending
 limit is the assistant's silence, and its prices are the only prices. The owner should be
@@ -113,8 +115,9 @@ are three tiers, which the owner maps to models once:
 19. An extension asks for a tier, never a model, and never gets a provider's key: the
     daemon makes the call for it. It can't ask for more than the tier the owner's
     configuration allows it.
-20. With no `[tiers]`, every tier is the default mode's model, except that guards keep
-    their own defaults. A one-model configuration stays one model.
+20. A tier left empty is the default mode's model. The shipped defaults name a small
+    model for the small tier, the one the guards use, so cheap work is cheap without
+    any configuration. Guards keep their own settings for now.
 
 ## When a provider fails
 
@@ -152,7 +155,7 @@ within the ceiling, and counted. The counts tell the owner which roles are set t
 
 ## Not built
 
-All of it. The order that keeps each step useful on its own:
+All but `[tiers]`. The order that keeps each step useful on its own:
 
 1. Providers in configuration, `provider/model` names, and the capability check, with
    only the `anthropic` kind. No behaviour changes.

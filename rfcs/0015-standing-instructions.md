@@ -2,8 +2,9 @@
 
 Status: accepted
 
-Built: polling, and instructions that match a sender and make one call (`internal/module/
-standing`). "Not built" lists the rest.
+Built: polling; instructions that match a sender, optionally put one question to a small
+model, and then make one call or tell the owner; rehearsal; pausing and resuming
+(`internal/module/standing`). "Not built" lists the rest.
 
 "From now on, put promotional mail from this shop in the trash." The owner says it once
 and expects it to keep happening, without being asked each time and without being there.
@@ -57,9 +58,10 @@ A standing instruction is a record the owner approved, with three parts:
 The model that answers "is this promotional?" reads a stranger's message. It will
 sometimes be wrong, and sometimes be lied to.
 
-8. It is given the one item, wrapped as untrusted (RFC 0003), and the owner's question.
-   It has no tools. Its reply is one of the two words, parsed strictly; anything else is
-   "no" and is counted.
+8. It is given the one item (who it is from, its subject and how it opens), wrapped as
+   untrusted (RFC 0003), and the owner's question. It has no tools. Its reply is yes or
+   no, parsed strictly; anything else is "no" and is recorded as such. A model that
+   can't be reached is not a "no": the item is asked about again at the next poll.
 9. So the most a hostile message can do is get the wrong answer about itself: be kept
    when it should have gone, or go when it should have been kept. It can't change the
    action, name another message, or reach the conversation. This is why rule 6 matters:
@@ -84,25 +86,31 @@ sometimes be wrong, and sometimes be lied to.
 
 ## Rehearsal
 
-19. An instruction whose "which" asks a model starts as a rehearsal: for its first
-    days it records what it would have done and does nothing. The owner looks at the
-    record and switches it on, or it is switched on by them at once if they say so when
-    approving. A model's judgement is the part most likely to be wrong, and this is the
-    cheap way to find out before mail has moved.
+19. An instruction whose "which" asks a model starts as a rehearsal: it records what it
+    would have done, and what it would have left alone, and does nothing. The owner
+    looks at the record and switches it on, which is an approval like the first; or it
+    acts from the start if they said so, and the approval they are shown says which. A
+    model's judgement is the part most likely to be wrong, and this is the cheap way to
+    find out before mail has moved.
 20. An instruction with conditions checked only by code acts from the start.
+22. A rehearsal doesn't end by itself. After its first few judgements the owner is told,
+    in counts, that there is a record to look at. Acting unattended starts with the
+    owner saying so, never with a timer.
 
 ## Telling instead of acting
 
 21. An instruction's "then" MAY be to tell the owner, at an alert level, instead of a
     tool call: "tell me at once when mail from this person arrives". It reaches nobody
-    but the owner, so it needs no `standing` tool, and it never rehearses.
+    but the owner, so it needs no `standing` tool, and it never rehearses. What the
+    owner is shown is the sender and subject on one line. It goes to the owner's screen
+    and not into the conversation (rule 12).
 
 ## What the owner sees
 
 15. Every action an instruction takes is recorded: which instruction, which item, what
     was done, and how to undo it. `aurilis` lists them, and so does the daily brief.
-16. An instruction that acted more than a set number of times in an hour pauses itself
-    and tells the owner. A rule that suddenly matches everything is a mistake or an
+16. An instruction that came up more than a set number of times in an hour (acting,
+    telling, or asking its question) pauses itself and tells the owner. A rule that suddenly matches everything is a mistake or an
     attack, and either way it should stop.
 17. An instruction whose tool or extension is gone, or whose `standing` mark was
     removed, is paused and shown as such. It is never quietly dropped and never runs on
@@ -112,16 +120,20 @@ sometimes be wrong, and sometimes be lied to.
 
 ## Not built
 
-1. Telling instead of acting (rule 21).
-2. The question (rules 8 to 10) and its rehearsal (rules 19 and 20), which need tiers
-   (RFC 0013). Until then an instruction matches on the sender alone.
+1. Alert levels for telling (rule 21): every notice is shown the same way today.
+2. An instruction with no sender: every instruction names an address or a domain, so
+   the question is only ever asked about that sender's mail. "Any promotional mail,
+   whoever it is from" asks a model about every message and wants a spending limit
+   first.
 3. Other conditions checked by code: a header, the subject.
-4. Pausing and resuming by the owner (rule 3): an instruction can be listed and
-   stopped, and pauses itself (rules 16 and 17), but can't yet be resumed.
+4. Pausing and resuming from a surface without the model (rule 3). A surface lists and
+   stops instructions; pausing, resuming and switching a rehearsal on are asked of the
+   assistant, and the last two are approved.
 5. The brief (rule 15); the record itself is kept and shown.
 
 ## Open
 
 - Scheduled tasks ("every morning, check this") are the same "when" with a clock. They
   run a model with tools, which rule 7 forbids here, so they stay their own design.
-- How many days a rehearsal lasts by default, and whether it ends by itself.
+
+Settled: a rehearsal lasts until the owner ends it (rule 22).

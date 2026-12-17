@@ -321,7 +321,9 @@ class MailTest(unittest.TestCase):
         text, err = self.call("new", cursor="77:10")
         self.assertFalse(err, text)
         # The address the mail came from, not the name shown beside it.
-        self.assertEqual(json.loads(text), {"cursor": "77:13", "items": [{"id": 12, "from": "promo@shop.example.com", "subject": "Sale!", "date": "2026-12-08 09:30"}]})
+        self.assertEqual(json.loads(text), {"cursor": "77:13", "items": [{"id": 12, "from": "promo@shop.example.com", "subject": "Sale!", "date": "2026-12-08 09:30", "text": "50% off"}]})
+        # It is asked for without marking the message read.
+        self.assertIn("BODY.PEEK[]<0.", [e for e in FakeIMAP.log if e[0] == "FETCH"][-1][2])
         self.assertEqual(json.loads(self.call("new", cursor="77:13")[0])["items"], [])
         # A mailbox the server renumbered starts again from now.
         self.assertEqual(json.loads(self.call("new", cursor="5:2")[0]), {"cursor": "77:13", "items": []})

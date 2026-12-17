@@ -67,6 +67,20 @@ fallbacks = true            # if the model declines a request, let the provider 
 
 
 # ---------------------------------------------------------------------------------------
+# Tiers: the model for work that isn't your conversation (RFC 0013)
+#
+# The daemon asks for a size of model, never a named one. Today one job uses a tier: the
+# yes-or-no question of a standing instruction ("is this mail a promotion?") is put to
+# the small one. A tier left empty uses your default mode's model.
+# ---------------------------------------------------------------------------------------
+
+[tiers]
+small = "claude-haiku-5-5"  # quick and cheap: one short judgement per item
+standard = ""               # not used yet
+large = ""                  # not used yet
+
+
+# ---------------------------------------------------------------------------------------
 # Guards: two checks made by a small model, beside the main one (RFC 0003)
 #
 # A guard that can't answer in time never blocks you: the action or reply goes ahead
@@ -241,8 +255,17 @@ show_codes = true           # show approval codes to clients of the socket. Set 
 # Standing instructions: "from now on, delete this shop's promotions" (RFC 0015)
 #
 # You say it once in the chat and approve it once. From then on the daemon does it by
-# itself as mail arrives: no question each time, and no model reads the message. It
-# matches on the address the mail really came from.
+# itself as mail arrives, with no question each time. It matches on the address the mail
+# really came from.
+#
+# An instruction can also carry one yes-or-no question ("is this a promotion, and not
+# about an order?"). A small model ([tiers] above) answers it for each message from that
+# sender, reading only that message and holding no tools; the instruction acts on a yes.
+# Such an instruction starts as a rehearsal: it records what it would have done and does
+# nothing, until you have looked and told the assistant to switch it on.
+#
+# Or it can tell you in place of acting: "tell me when mail from this person arrives".
+# That needs only `poll`.
 #
 # Nothing does this unless you allow it, with two settings:
 #
@@ -251,11 +274,12 @@ show_codes = true           # show approval codes to clients of the socket. Set 
 #      effect you can undo and that reaches nobody else. `move` qualifies: it never
 #      removes a message for good. `send` does not, and must never be given it.
 #
-# An instruction acts only on what arrives after you approve it. One that acts more than
-# 30 times in an hour pauses itself and tells you.
+# An instruction acts only on what arrives after you approve it. One that comes up more
+# than 30 times in an hour pauses itself and tells you. Ask the assistant to pause or
+# resume one.
 #
 #   aurilis records instructions             # what is set up; delete one to stop it
-#   aurilis records actions                  # what they have done
+#   aurilis records actions                  # what they have done, or would have
 # ---------------------------------------------------------------------------------------
 
 # [extensions.mail]

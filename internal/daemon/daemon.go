@@ -140,6 +140,9 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 			return d.tools.Get(name)
 		},
 		Tell: func(ctx context.Context, text string) error { return d.announce(ctx, "notice", text) },
+		Ask: func(ctx context.Context, system, prompt string, schema json.RawMessage) (string, error) {
+			return d.ask(ctx, client, "small", "standing.question", system, prompt, schema)
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -293,6 +296,29 @@ func (d *Daemon) Run(ctx context.Context) error {
 }
 
 func (d *Daemon) format(t time.Time) string { return d.agent.FormatTime(t) }
+
+// ask is one model call outside the conversation, on a tier (RFC 0013): no tools, no
+// history, a reply matching schema. It returns the reply's text, or nothing if the model
+// stopped without finishing one. An error means the call itself failed.
+func (d *Daemon) ask(ctx context.Context, client llm.Client, tier, purpose, system, prompt string, schema json.RawMessage) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := client.Complete(ctx, &llm.Request{
+		Purpose: purpose, Model: d.cfg.Tier(tier), MaxTokens: 500, System: system,
+		Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.TextBlock(prompt)}}},
+		Format:   &llm.Format{Schema: schema},
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := d.usage.Record(ctx, time.Now(), purpose, res.Usage); err != nil {
+		d.log.Warn("daemon: couldn't record usage", "purpose", purpose, "error", err)
+	}
+	if res.Stop != llm.StopEnd {
+		return "", nil
+	}
+	return res.Message.Text(), nil
+}
 
 // Hello implements control.Backend.
 func (d *Daemon) Hello() control.Hello {

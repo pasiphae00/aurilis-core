@@ -65,6 +65,8 @@ TIMEOUT = 30  # seconds, for each connection
 MAX_FETCH = 1 << 20  # bytes of one message that are downloaded
 MAX_BODY = 20000  # characters of a message's text that are returned
 MAX_RESULTS = 50
+NEW_FETCH = 32 << 10  # bytes of a newly arrived message that are downloaded
+NEW_TEXT = 1500  # characters of its text that are reported: how it opens
 MAX_MOVE = 100  # messages in one move
 # Where a message can be moved, and the role a server gives that folder. A mailbox with no
 # archive of its own keeps everything in "all mail".
@@ -129,7 +131,7 @@ TOOLS = [
     },
     {
         "name": "new",
-        "description": "For the daemon, not the conversation: what has arrived in the inbox since a cursor. Answers with a JSON object, {\"cursor\": ..., \"items\": [{\"id\", \"from\", \"subject\", \"date\"}]}. With no cursor it answers with the cursor for now and no items.",
+        "description": "For the daemon, not the conversation: what has arrived in the inbox since a cursor. Answers with a JSON object, {\"cursor\": ..., \"items\": [{\"id\", \"from\", \"subject\", \"date\", \"text\"}]}, where text is how the message opens. With no cursor it answers with the cursor for now and no items.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -459,7 +461,9 @@ class Mail:
             ids = ids[:MAX_RESULTS]
             items = []
             if ids:
-                status, data = conn.uid("FETCH", ",".join(str(i) for i in ids), "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+                # The start of each message, without marking it read: enough for its
+                # headers and how its text opens.
+                status, data = conn.uid("FETCH", ",".join(str(i) for i in ids), "(BODY.PEEK[]<0.%d>)" % NEW_FETCH)
                 found = {}
                 for meta, raw in fetched(data) if status == "OK" else []:
                     uid = re.search(rb"UID (\d+)", meta)
@@ -467,9 +471,13 @@ class Mail:
                         continue
                     msg = email.message_from_bytes(raw, policy=email.policy.default)
                     _, address = email.utils.parseaddr(one_line(header(msg, "From")))
+                    try:
+                        text = text_of(msg)[:NEW_TEXT]
+                    except Exception:  # a message cut off mid-part may not decode
+                        text = ""
                     found[int(uid.group(1))] = {
                         "id": int(uid.group(1)), "from": address.lower(),
-                        "subject": one_line(header(msg, "Subject"))[:200], "date": day(msg),
+                        "subject": one_line(header(msg, "Subject"))[:200], "date": day(msg), "text": text,
                     }
                 items = [found[i] for i in ids if i in found]
             # When there was more than one answer holds, the next one carries on from here.
