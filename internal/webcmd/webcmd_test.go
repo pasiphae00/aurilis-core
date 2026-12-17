@@ -143,7 +143,7 @@ func TestPagesOverTheSocket(t *testing.T) {
 		Modes     []string `json:"modes"`
 		Reminders []any    `json:"reminders"`
 	}
-	if code := call("GET", "/ops", "", &ops); code != http.StatusOK || ops.Status.Name != "Juno" || len(ops.Modes) != 1 || strings.Join(ops.Status.Records, ",") != "actions,instructions,notes,reminders" || ops.Reminders == nil {
+	if code := call("GET", "/ops", "", &ops); code != http.StatusOK || ops.Status.Name != "Juno" || len(ops.Modes) != 1 || strings.Join(ops.Status.Records, ",") != "actions,alerts,instructions,notes,reminders,tasks" || ops.Reminders == nil {
 		t.Fatalf("/ops: %d %+v", code, ops)
 	}
 

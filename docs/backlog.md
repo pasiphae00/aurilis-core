@@ -15,7 +15,11 @@ owner, then the surfaces.
 - **The mail extension** has searched, read and sent on a real mailbox, through Proton
   Mail Bridge. Not yet run against a provider's own IMAP and SMTP servers.
 - **The Mac app** builds and its client is checked against a live daemon; the panel itself
-  has not been looked at on screen, including its reading of the shared conversation.
+  has not been looked at on screen, including its reading of the shared conversation and
+  its system notifications.
+- **Scheduled tasks and alerts** are tested against a scripted model only. Not yet seen
+  live: a task writing a useful report, a model replying NOTHING when it should, quiet
+  hours holding a message overnight, an urgent message repeating on a real surface.
 - **Standing instructions** have run on a real mailbox with a live model, in rehearsal: a
   promotion marked, an order left alone. Not yet seen live: one switched on and moving
   mail, a relayed address, a pause after too many in an hour.
@@ -70,16 +74,16 @@ Each of these is an extension unless it turns out to need the engine's tables.
 - **Calendar.** Read and write. An invitation that arrives by mail is shown with its
   conflicts and can be copied to the calendar without attendees, so nothing goes back to
   the organiser.
-- **Scheduled tasks** (`agent.Task` exists; nothing schedules one yet): on a schedule,
-  woken by mail from a sender, or only within set hours. Each run is its own session and
-  says nothing unless there is news. Triage, follow-ups and watches all need an extension
-  to be able to start a turn (RFC 0011, "Not built"); that comes first.
-- **The daily brief.** The answer to "what needs me today": open approvals, mail that
-  needs an action, follow-ups, the day's calendar, reminders, alerts, and what yesterday
-  cost. The first scheduled task.
-- **Alerts with levels.** Info is kept for the brief. Notify is said once and held during
-  the owner's quiet hours. Urgent is said at once and repeated until acknowledged, from
-  any surface. Today the outbox has one level.
+- **Scheduled tasks and alerts** (RFC 0016) are built: a task at a time of day or on an
+  interval, approved once, each run a turn of its own that says nothing when there is
+  nothing to say; three alert levels, quiet hours, and urgent messages that repeat until
+  acknowledged. Still to do (RFC 0016, "Not built"): a task woken by something arriving,
+  a cheaper first look before a full turn, a cost estimate in the approval, running only
+  within set hours.
+- **The daily brief.** Works today as a task the owner words themselves. What it should
+  be is the answer to "what needs me today" built by code and only worded by the model:
+  open approvals, mail that needs an action, follow-ups, the day's calendar, reminders,
+  what was kept at info, and what yesterday cost.
 - **The owner's phone.** The web pages as an installable app with push notifications,
   where an approval is a tap signed by the device's key instead of a code typed into a
   chat. It needs a client to have an identity (RFC 0007, "Not built"). A messaging

@@ -20,7 +20,7 @@ let secrets = #"[{"name":"mail_password","changed":"2026-12-09T16:40:02.123456-0
 let history = #"[{"at":"2026-12-09T16:17:58.538123-05:00","who":"owner","text":"hello"},{"at":"2026-12-09T16:17:59-05:00","who":"assistant","text":"Hi."},{"at":"2026-12-09T16:18:00-05:00","who":"daemon","text":"Needs your OK","about":"approval"}]"#
 let records = #"[{"id":1,"text":"stand up","detail":"2026-12-10 09:00 EST","actions":["pause","switch_on"]},{"id":2,"text":"likes oat milk"}]"#
 let hello = #"{"protocol":1,"version":"0.1.0","name":"Aurilis","timezone":"America/New_York"}"#
-let message = #"{"id":7,"at":"2026-12-07T09:00:00Z","kind":"reminder","text":"⏰ stand up"}"#
+let message = #"{"id":7,"at":"2026-12-07T09:00:00Z","kind":"reminder","level":"urgent","text":"⏰ stand up","repeat":2}"#
 
 do {
     let d = controlDecoder()
@@ -53,7 +53,7 @@ do {
     check(a[0].expiresAt != nil && a[1].expiresAt == nil, "an approval's expiry as an instant")
 
     let m = try d.decode(Message.self, from: Data(message.utf8))
-    check(m.id == 7 && m.text == "⏰ stand up", "a pushed message")
+    check(m.id == 7 && m.text == "⏰ stand up" && m.level == "urgent" && m.repeat == 2, "a pushed message")
 
     let req = try JSONEncoder().encode(Request.approve("K7RA", pick: "only 1"))
     let obj = try JSONSerialization.jsonObject(with: req) as? [String: String]

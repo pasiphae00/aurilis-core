@@ -110,6 +110,11 @@ public struct Message: Decodable, Identifiable, Equatable {
     public var at: Date
     public var kind: String
     public var text: String
+    /// "notify" or "urgent" (RFC 0016). An urgent message is sent again until the owner
+    /// acknowledges it. Absent from an older daemon.
+    public var level: String?
+    /// How many times it was shown before this, for an urgent message sent again.
+    public var `repeat`: Int?
 }
 
 /// One action waiting for the owner. `code` is absent when the daemon doesn't show codes

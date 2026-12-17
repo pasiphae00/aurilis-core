@@ -28,6 +28,7 @@ import (
 	"github.com/pasiphae00/aurilis-core/internal/module/notes"
 	"github.com/pasiphae00/aurilis-core/internal/module/reminders"
 	"github.com/pasiphae00/aurilis-core/internal/module/standing"
+	"github.com/pasiphae00/aurilis-core/internal/module/tasks"
 	"github.com/pasiphae00/aurilis-core/internal/route"
 	"github.com/pasiphae00/aurilis-core/internal/sched"
 	"github.com/pasiphae00/aurilis-core/internal/secret"
@@ -108,7 +109,14 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 	if d.router, err = route.New(db, profiles, cfg.Assistant.DefaultMode); err != nil {
 		return nil, err
 	}
-	d.hub = channel.NewHub(db, time.Now)
+	quietFrom, quietTo, err := cfg.Alerts.QuietHours()
+	if err != nil {
+		return nil, err
+	}
+	d.hub = channel.NewHub(db, time.Now, channel.Options{
+		Location: loc, QuietFrom: quietFrom, QuietTo: quietTo,
+		Repeat: cfg.Alerts.Repeat.D(), Repeats: cfg.Alerts.Repeats,
+	})
 	if err := db.Migrate(ctx, "transcript", transcriptMigrations); err != nil {
 		return nil, err
 	}
@@ -121,7 +129,8 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 		return nil, err
 	}
 	r, err := reminders.New(ctx, reminders.Deps{DB: db, Now: time.Now, Format: format, Deliver: func(ctx context.Context, text string) error {
-		if err := d.announce(ctx, "reminder", text); err != nil {
+		// The owner chose the moment, so it is said then, quiet hours or not.
+		if err := d.alert(ctx, channel.Alert{Kind: "reminder", Level: channel.Notify, Text: text, Timed: true}); err != nil {
 			return err
 		}
 		// The model wrote the text earlier, perhaps after reading a stranger's: it comes
@@ -141,7 +150,9 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 			}
 			return d.tools.Get(name)
 		},
-		Tell: func(ctx context.Context, text string) error { return d.announce(ctx, "notice", text) },
+		Tell: func(ctx context.Context, level, text string) error {
+			return d.alert(ctx, channel.Alert{Kind: "notice", Level: level, Text: text})
+		},
 		Ask: func(ctx context.Context, system, prompt string, schema json.RawMessage) (string, error) {
 			return d.ask(ctx, client, "small", "standing.question", system, prompt, schema)
 		},
@@ -150,12 +161,31 @@ func New(ctx context.Context, cfg config.Config, client llm.Client, log *slog.Lo
 	if err != nil {
 		return nil, err
 	}
-	mods = append(mods, n, r, st, modes.New(d.router, format))
+	tk, err := tasks.New(ctx, tasks.Deps{
+		DB: db, Now: time.Now, Location: loc, Format: format,
+		Run: func(ctx context.Context, instructions string) (tasks.Outcome, error) {
+			res, err := d.agent.Task(ctx, instructions)
+			if err != nil {
+				d.log.Error("daemon: a scheduled task failed", "error", err)
+				return tasks.Outcome{}, err
+			}
+			return tasks.Outcome{Reply: res.Reply, Notices: res.Notices, Asks: res.Asks}, nil
+		},
+		Report:  d.report,
+		Tell:    func(ctx context.Context, text string) error { return d.announce(ctx, "notice", text) },
+		Changed: func() { d.changed.say(control.ChangeRecords) },
+	})
+	if err != nil {
+		return nil, err
+	}
+	mods = append(mods, n, r, st, tk, modes.New(d.router, format))
 
 	var tools []tool.Tool
 	var jobs []sched.Job
 	var opening []func(context.Context) string
-	d.records = map[string]module.Records{}
+	d.records = map[string]module.Records{"alerts": d.alertRecords(format)}
+	tools = append(tools, d.alertTool(format))
+	jobs = append(jobs, d.alertsJob())
 	for _, m := range mods {
 		for _, r := range m.Records {
 			if _, dup := d.records[r.Name]; dup {
@@ -364,6 +394,7 @@ func (d *Daemon) say(ctx context.Context, text string, codes bool) (string, erro
 	}
 	// A credential pasted into the conversation goes no further than this line.
 	text = d.secrets.Scrub(text)
+	d.seen(ctx)
 	d.record(ctx, "owner", text)
 	// A turn can open or answer approvals and change what is kept, whether or not it
 	// ends well.
@@ -415,6 +446,7 @@ func (d *Daemon) answer(ctx context.Context, approve bool, code, pick string, co
 		return "", errors.New("that isn't an approval code")
 	}
 	code = strings.ToUpper(code)
+	d.seen(ctx)
 	defer d.changed.say(control.ChangeApprovals, control.ChangeRecords)
 	if !approve {
 		if pick != "" {

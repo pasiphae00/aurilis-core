@@ -39,7 +39,7 @@ Requests carry `cmd`:
 | `deny` | `code` | `{text}` |
 | `mode` | `mode`, `hours` | `{text}`; no `mode` asks |
 | `checks` | | recent guard results |
-| `listen` | | `{text}`; then `message` lines as they happen |
+| `listen` | | `{text}`; then `message` lines as they happen, each with its `level` (RFC 0016) |
 | `history` | `max` | what the owner was shown on any surface, oldest first: `at`, `who`, `text`, `about` |
 | `records` | `name` | one kind of thing the assistant keeps: `id`, `text`, `detail` |
 | `record_add` | `name`, `text` | `{id}` |

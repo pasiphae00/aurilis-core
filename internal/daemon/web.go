@@ -43,13 +43,6 @@ func (d *Daemon) recordAbout(ctx context.Context, who, text, about string) {
 	d.changed.say(control.ChangeTranscript)
 }
 
-// announce says something to the owner unprompted, on every channel.
-func (d *Daemon) announce(ctx context.Context, kind, text string) error {
-	text = textsafe.Display(text)
-	d.record(ctx, "daemon", text)
-	return d.hub.Send(ctx, kind, text)
-}
-
 // maxHistory is the most transcript lines one call returns.
 const maxHistory = 1000
 

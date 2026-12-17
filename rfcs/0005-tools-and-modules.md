@@ -42,7 +42,8 @@ records it keeps, offered to every surface by kind (RFC 0007).
 10. A job that fails or panics is logged, shown in `aurilis status`, and runs again on its
     next tick.
 
-Shipped: `notes` (long-term memory), `reminders`, `modes`, `standing` (RFC 0015).
+Shipped: `notes` (long-term memory), `reminders`, `modes`, `standing` (RFC 0015), `tasks`
+(RFC 0016).
 
 A module is compiled in, so it is trusted to declare its own flags. A tool from anywhere
 else is an extension, and isn't (RFC 0011).

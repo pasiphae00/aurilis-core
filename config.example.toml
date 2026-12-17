@@ -81,6 +81,50 @@ large = ""                  # not used yet
 
 
 # ---------------------------------------------------------------------------------------
+# Alerts: when the assistant speaks without being spoken to (RFC 0016)
+#
+# Everything it says unprompted has one of three levels, set by code and by what you
+# approved, never chosen by the model in the moment:
+#
+#   info     kept, not said. You read it when you look (`aurilis records alerts`), or it
+#            goes into a brief.
+#   notify   said once. During your quiet hours it waits, and is said when they end.
+#            A reminder is the exception: you chose its moment, so it is said then.
+#   urgent   said at once, quiet hours or not, and again until you acknowledge it.
+#            Doing anything on a surface that showed it acknowledges it; so does
+#            `aurilis records alerts acknowledge ID`.
+#
+# A standing instruction that tells you about mail says which level when you set it up
+# ("tell me at once if my landlord writes" is urgent; "keep a note of shop receipts" is
+# info), and the approval shows it.
+# ---------------------------------------------------------------------------------------
+
+[alerts]
+quiet = ""                  # your quiet hours, in your timezone: "22:00-07:00". Empty: none
+repeat = "10m"              # how often an urgent message is said again
+repeats = 6                 # how many times it is said in all, if never acknowledged
+
+
+# ---------------------------------------------------------------------------------------
+# Scheduled tasks: "every morning at 7:30, tell me what needs me today" (RFC 0016)
+#
+# There is nothing to configure. You ask for one in the chat and approve it once; the
+# approval shows the exact instructions, when it runs, and how you'll be told. It can run
+# at a time of day (every day, or on the days you name), or every so many minutes (15 at
+# the least).
+#
+# Each run is a turn of the model with your tools, separate from your conversation, and
+# costs what a turn costs. A run with nothing to report says nothing. Anything a run
+# wants to do that needs your OK still asks you. A task that fails three times in a row
+# pauses itself and tells you.
+#
+#   aurilis records tasks                    # what is set up, and how each last went
+#   aurilis records tasks pause ID           # also: resume, run-now, delete
+#   aurilis records alerts                   # what they reported
+# ---------------------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------------------
 # Guards: two checks made by a small model, beside the main one (RFC 0003)
 #
 # A guard that can't answer in time never blocks you: the action or reply goes ahead

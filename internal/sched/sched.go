@@ -88,6 +88,18 @@ func (s *Scheduler) once(ctx context.Context, j Job) {
 	}
 }
 
+// Now runs one job at once, out of turn, and reports whether there is such a job. A job
+// may then run twice close together; every job has to bear that anyway.
+func (s *Scheduler) Now(ctx context.Context, name string) bool {
+	for _, j := range s.jobs {
+		if j.Name == name {
+			s.once(ctx, j)
+			return true
+		}
+	}
+	return false
+}
+
 // States reports every job, by name.
 func (s *Scheduler) States() []State {
 	s.mu.Lock()

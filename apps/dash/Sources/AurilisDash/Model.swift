@@ -1,5 +1,6 @@
 import AurilisKit
 import Foundation
+import UserNotifications
 
 /// One line in the panel's conversation.
 struct Line: Identifiable {
@@ -33,7 +34,14 @@ final class Model: ObservableObject {
     private var client: ControlClient?
     private var timer: Timer?
 
+    /// Notifications need the app to be installed as a bundle; run from the build
+    /// folder it has no identity to post them under.
+    private let canNotify = Bundle.main.bundleIdentifier != nil
+
     init() {
+        if canNotify {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
         connect()
         // The daemon says when something changes (`watch`). The timer is for reconnecting,
         // and a slow re-read in case a change was missed.
@@ -79,8 +87,24 @@ final class Model: ObservableObject {
 
     /// Something the daemon said unprompted. It is in the transcript, so that is read again.
     private func heard(_ m: Message) {
+        notify(m)
         reload()
         refresh()
+    }
+
+    /// Shows what the daemon said as a system notification. An urgent one breaks through
+    /// a Focus where the system allows it, and makes a sound; each repeat is a new one.
+    private func notify(_ m: Message) {
+        guard canNotify else { return }
+        let content = UNMutableNotificationContent()
+        content.title = name
+        content.body = m.text
+        if m.level == "urgent" {
+            content.interruptionLevel = .timeSensitive
+            content.sound = .default
+        }
+        let id = "aurilis-\(m.id)-\(m.repeat ?? 0)"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
     /// The daemon named something that changed; it is asked for again.

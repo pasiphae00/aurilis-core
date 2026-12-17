@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ type Config struct {
 	Assistant Assistant       `toml:"assistant"`
 	Modes     map[string]Mode `toml:"modes"`
 	Tiers     Tiers           `toml:"tiers"`
+	Alerts    Alerts          `toml:"alerts"`
 	Guard     Guard           `toml:"guard"`
 	Session   Session         `toml:"session"`
 	Web       Web             `toml:"web"`
@@ -70,6 +72,35 @@ type Mode struct {
 	Advisor   string   `toml:"advisor"`   // a stronger model consulted mid-turn; "" for none
 	Fallbacks bool     `toml:"fallbacks"` // re-serve a declined request on another model
 	Lapse     Duration `toml:"lapse"`     // back to the default mode after this long
+}
+
+// Alerts is when the daemon says things to the owner unprompted (RFC 0016).
+type Alerts struct {
+	// Quiet is the hours an ordinary message waits out, as "22:00-07:00" in the owner's
+	// timezone. Empty: there are none.
+	Quiet string `toml:"quiet"`
+	// An urgent message is said again every Repeat until acknowledged, Repeats times in all.
+	Repeat  Duration `toml:"repeat"`
+	Repeats int      `toml:"repeats"`
+}
+
+var quietRe = regexp.MustCompile(`^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$`)
+
+// QuietHours is Quiet as minutes after midnight. Both are zero when there are none.
+func (a Alerts) QuietHours() (from, to int, err error) {
+	if a.Quiet == "" {
+		return 0, 0, nil
+	}
+	m := quietRe.FindStringSubmatch(a.Quiet)
+	if m == nil {
+		return 0, 0, fmt.Errorf(`config: [alerts] quiet must be two times of day, like "22:00-07:00"`)
+	}
+	n := func(s string) int { v, _ := strconv.Atoi(s); return v }
+	from, to = n(m[1])*60+n(m[2]), n(m[3])*60+n(m[4])
+	if from == to {
+		return 0, 0, fmt.Errorf("config: [alerts] quiet starts and ends at the same time")
+	}
+	return from, to, nil
 }
 
 // Tiers maps the three sizes of model that code asks for to models (RFC 0013). Work
@@ -177,7 +208,8 @@ func Default() Config {
 		Modes: map[string]Mode{
 			"standard": {Model: "claude-opus-5-5", Effort: "medium", Fallbacks: true},
 		},
-		Tiers: Tiers{Small: "claude-haiku-5-5"},
+		Tiers:  Tiers{Small: "claude-haiku-5-5"},
+		Alerts: Alerts{Repeat: Duration(10 * time.Minute), Repeats: 6},
 		Guard: Guard{
 			Policy: Check{Enabled: true, Model: "claude-haiku-5-5", Timeout: Duration(15 * time.Second)},
 			Facts:  Check{Enabled: true, Model: "claude-haiku-5-5", Timeout: Duration(8 * time.Second)},
@@ -279,6 +311,12 @@ func (c Config) Validate() error {
 	}
 	if _, err := time.LoadLocation(c.Assistant.Timezone); err != nil {
 		return fmt.Errorf("config: [assistant] timezone %q: %w", c.Assistant.Timezone, err)
+	}
+	if _, _, err := c.Alerts.QuietHours(); err != nil {
+		return err
+	}
+	if c.Alerts.Repeat.D() < time.Minute || c.Alerts.Repeats < 1 || c.Alerts.Repeats > 50 {
+		return fmt.Errorf("config: [alerts] repeat must be at least 1m, and repeats between 1 and 50")
 	}
 	def, ok := c.Modes[c.Assistant.DefaultMode]
 	if !ok {

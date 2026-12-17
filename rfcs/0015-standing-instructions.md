@@ -110,7 +110,9 @@ sometimes be wrong, and sometimes be lied to.
     tool call: "tell me at once when mail from this person arrives". It reaches nobody
     but the owner, so it needs no `standing` tool, and it never rehearses. What the
     owner is shown is the sender and subject on one line. It goes to the owner's screen
-    and not into the conversation (rule 12).
+    and not into the conversation (rule 12). The level (RFC 0016) is part of the
+    instruction and of what the owner approves: kept without being said, said once, or
+    said until acknowledged.
 
 ## What the owner sees
 
@@ -127,17 +129,17 @@ sometimes be wrong, and sometimes be lied to.
 
 ## Not built
 
-1. Alert levels for telling (rule 21): every notice is shown the same way today.
-2. An instruction with no sender: every instruction names an address or a domain, so
+1. An instruction with no sender: every instruction names an address or a domain, so
    the question is only ever asked about that sender's mail. "Any promotional mail,
    whoever it is from" asks a model about every message and wants a spending limit
    first.
-3. Other conditions checked by code: a header, the subject.
-4. The brief (rule 15); the record itself is kept and shown.
+2. Other conditions checked by code: a header, the subject.
+3. The brief (rule 15); the record itself is kept and shown.
 
 ## Open
 
 - Scheduled tasks ("every morning, check this") are the same "when" with a clock. They
-  run a model with tools, which rule 7 forbids here, so they stay their own design.
+  run a model with tools, which rule 7 forbids here, so they are their own design:
+  RFC 0016.
 
 Settled: a rehearsal lasts until the owner ends it (rule 22).

@@ -21,6 +21,7 @@ type world struct {
 	allowed map[string][]Allowed
 	moved   []string // the inputs the stand-in for mail_move was run with
 	told    []string
+	levels  []string
 	now     time.Time
 	items   []string // what the next poll reports, as JSON objects
 	cursor  int
@@ -60,7 +61,11 @@ func newWorld(t *testing.T) *world {
 		Format:  func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") },
 		Tool:    func(n string) (tool.Tool, bool) { t, ok := w.tools[n]; return t, ok },
 		Allowed: func() map[string][]Allowed { return w.allowed },
-		Tell:    func(_ context.Context, s string) error { w.told = append(w.told, s); return nil },
+		Tell: func(_ context.Context, level, s string) error {
+			w.told = append(w.told, s)
+			w.levels = append(w.levels, level)
+			return nil
+		},
 		Ask: func(_ context.Context, system, prompt string, _ json.RawMessage) (string, error) {
 			w.prompts = append(w.prompts, system+"\n"+prompt)
 			return w.answer(prompt)
@@ -397,6 +402,33 @@ func TestTellingInsteadOfActing(t *testing.T) {
 	if got := w.logged(); !strings.Contains(got, "#1 told you: from ann@example.org") {
 		t.Errorf("log = %q", got)
 	}
+	// How the owner is told is part of what they approved, and goes with each telling.
+	if w.levels[0] != "notify" {
+		t.Errorf("the default level = %q", w.levels[0])
+	}
+	urgent := `{"source":"mail","from":"boss@example.net","tell":true,"alert":"urgent"}`
+	if said, _ := w.tools["standing_create"].Summarize(json.RawMessage(urgent)); !strings.Contains(said, "again until you acknowledge it") {
+		t.Errorf("summary = %q", said)
+	}
+	if _, err := w.run("standing_create", urgent); err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{
+		`{"source":"mail","from":"a@example.net","tell":true,"alert":"loud"}`:                     "info, notify, urgent",
+		`{"source":"mail","from":"a@example.net","tool":"mail_move","input":{},"alert":"urgent"}`: "goes with tell",
+	} {
+		if _, err := w.run("standing_create", in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+	w.told, w.levels = nil, nil
+	w.items = []string{`{"id":10,"from":"boss@example.net","subject":"Now"}`}
+	if err := w.poll(); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.levels) != 1 || w.levels[0] != "urgent" {
+		t.Errorf("levels = %q", w.levels)
+	}
 }
 
 func TestPausingAndResuming(t *testing.T) {
@@ -465,7 +497,7 @@ func TestTheOwnerActsOnAnInstructionDirectly(t *testing.T) {
 		DB: db, Now: func() time.Time { return now }, Format: func(time.Time) string { return "now" },
 		Tool:    func(string) (tool.Tool, bool) { return tool.Tool{}, true },
 		Allowed: func() map[string][]Allowed { return map[string][]Allowed{"mail": {{Tool: "mail_move", Field: "ids"}}} },
-		Tell:    func(context.Context, string) error { return nil },
+		Tell:    func(context.Context, string, string) error { return nil },
 		Ask:     func(context.Context, string, string, json.RawMessage) (string, error) { return "", nil },
 	})
 	if err != nil {

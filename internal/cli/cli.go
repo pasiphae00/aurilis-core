@@ -588,7 +588,14 @@ func chat(c *control.Client, cmd command, stdin io.Reader, out io.Writer) error 
 	}
 	arrow := cmd.title(">") + " "
 	c.OnMessage = func(m channel.Message) {
-		say("\n%s %s\n%s", cmd.dim("["+m.At.Local().Format("15:04")+"]"), m.Text, arrow)
+		stamp := "[" + m.At.Local().Format("15:04") + "]"
+		if m.Level == channel.Urgent {
+			// Said again until acknowledged; typing anything here acknowledges it.
+			stamp = cmd.alert(strings.TrimSpace("urgent "+map[bool]string{true: "(again) "}[m.Repeat > 0]) + " " + stamp)
+		} else {
+			stamp = cmd.dim(stamp)
+		}
+		say("\n%s %s\n%s", stamp, m.Text, arrow)
 	}
 	if err := c.Do(control.Request{Cmd: control.CmdListen}, nil); err != nil {
 		return err

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -141,7 +142,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("after the switch: model %q, %d messages carried", last.Model, len(last.Messages))
 	}
 
-	if got := run("status"); !regexp.MustCompile(`approvals +0 waiting`).MatchString(got) || !strings.Contains(got, "reminders ok") || !regexp.MustCompile(`tools +14\n`).MatchString(got) {
+	if got := run("status"); !regexp.MustCompile(`approvals +0 waiting`).MatchString(got) || !strings.Contains(got, "reminders ok") || !regexp.MustCompile(`tools +19\n`).MatchString(got) {
 		t.Errorf("status = %q", got)
 	}
 	if got := run("approvals"); got != "Nothing is waiting for approval.\n" {
@@ -152,7 +153,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// What the daemon says while nobody is connected waits, and arrives on connecting.
-	if err := d.hub.Send(ctx, "reminder", "⏰ stand up"); err != nil {
+	if _, _, err := d.hub.Send(ctx, channel.Alert{Kind: "reminder", Level: channel.Notify, Text: "⏰ stand up"}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := control.Dial(cfg.Control.Socket)
@@ -165,7 +166,7 @@ func TestEndToEnd(t *testing.T) {
 	if err := c.Do(control.Request{Cmd: control.CmdListen}, nil); err != nil {
 		t.Fatal(err)
 	}
-	d.hub.Send(ctx, "notice", "live")
+	d.hub.Send(ctx, channel.Alert{Kind: "notice", Level: channel.Notify, Text: "live"})
 	for _, want := range []string{"⏰ stand up", "live"} {
 		select {
 		case m := <-got:
@@ -176,6 +177,58 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("never received %q", want)
 		}
 	}
+	// A scheduled task: asked for in the chat, approved once, then run by code. What a
+	// run reports reaches the owner as a message; a run with nothing to say sends nothing.
+	script.On("owner", llmtest.Call("task_create", map[string]any{"name": "brief", "text": "Say what needs me.", "every_minutes": 15, "alert": "urgent"}), llmtest.Say("Asked."))
+	asked := run("chat", "brief me every 15 minutes")
+	code := regexp.MustCompile(`code ([A-Z0-9]{4})`).FindStringSubmatch(asked)
+	if code == nil || !strings.Contains(asked, `A scheduled task, run from now on without asking again:`) || !strings.Contains(asked, "Say what needs me.") || !strings.Contains(asked, "again until you acknowledge it") {
+		t.Fatalf("setting up a task didn't ask, or didn't say what it is:\n%s", asked)
+	}
+	script.On("approval", llmtest.Say("Set up."))
+	run("approve", code[1])
+	if got := run("records", "tasks"); !strings.Contains(got, "brief, every 15 minutes: Say what needs me.") || !strings.Contains(got, "[pause, run-now]") {
+		t.Fatalf("records tasks = %q", got)
+	}
+	script.On("task", llmtest.Say("NOTHING"), llmtest.Say("The rent is due today."))
+	for i, want := range []string{"", "📋 brief\nThe rent is due today."} {
+		run("records", "tasks", "run-now", "1")
+		if !d.sched.Now(ctx, "tasks") {
+			t.Fatal("there is no tasks job")
+		}
+		select {
+		case m := <-got:
+			if want == "" || m.Text != want || m.Level != channel.Urgent || m.Kind != "task" {
+				t.Fatalf("run %d sent %+v, want %q", i, m, want)
+			}
+		case <-time.After(300 * time.Millisecond):
+			if want != "" {
+				t.Fatalf("run %d sent nothing, want %q", i, want)
+			}
+		}
+	}
+	if sent := script.Calls[len(script.Calls)-1].Messages[0].Content[0].Text; !strings.Contains(sent, "scheduled task #1") || !strings.Contains(sent, "Say what needs me.") {
+		t.Errorf("a run was told: %q", sent)
+	}
+	// It is urgent and nobody has acknowledged it. The owner does so from a surface, and
+	// can read what was sent, with the level it went at.
+	if got := run("records", "alerts"); !strings.Contains(got, "The rent is due today.") || !strings.Contains(got, "urgent, shown 1 time, not acknowledged") || !strings.Contains(got, "[acknowledge]") {
+		t.Errorf("records alerts = %q", got)
+	}
+	var alertID int64
+	if err := d.db.QueryRowContext(ctx, `SELECT id FROM outbox WHERE level = 'urgent'`).Scan(&alertID); err != nil {
+		t.Fatal(err)
+	}
+	run("records", "alerts", "acknowledge", strconv.FormatInt(alertID, 10))
+	if got := run("records", "alerts"); !strings.Contains(got, "urgent, acknowledged") || strings.Contains(got, "[acknowledge]") {
+		t.Errorf("records alerts after acknowledging = %q", got)
+	}
+	// The report is in the transcript as the daemon's line, and the conversation was told.
+	if lines, _ := d.History(ctx, 1); len(lines) != 1 || lines[0].Who != "daemon" || !strings.Contains(lines[0].Text, "The rent is due today.") {
+		t.Errorf("the last line = %+v", lines)
+	}
+	run("records", "tasks", "delete", "1")
+
 	if err := c.Do(control.Request{Cmd: "nonsense"}, nil); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Errorf("unknown command: %v", err)
 	}

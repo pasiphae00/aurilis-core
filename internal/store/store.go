@@ -194,4 +194,11 @@ CREATE INDEX outbox_undelivered ON outbox(delivered_at) WHERE delivered_at IS NU
 	// Whether text from outside (a web page, mail, an extension's output) has entered the
 	// conversation (RFC 0003).
 	`ALTER TABLE sessions ADD COLUMN outside INTEGER NOT NULL DEFAULT 0`,
+	// A message to the owner has a level (RFC 0016): one may wait for quiet hours to end,
+	// and an urgent one is said again until it is acknowledged.
+	`ALTER TABLE outbox ADD COLUMN level TEXT NOT NULL DEFAULT 'notify';
+ALTER TABLE outbox ADD COLUMN held_until INTEGER;
+ALTER TABLE outbox ADD COLUMN said INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE outbox ADD COLUMN said_at INTEGER;
+ALTER TABLE outbox ADD COLUMN acked_at INTEGER;`,
 }
