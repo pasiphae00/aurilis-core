@@ -127,6 +127,12 @@ func (d *Daemon) Records(ctx context.Context, kind string) ([]control.Record, er
 	if out == nil {
 		out = []control.Record{}
 	}
+	// A record can hold a stranger's words (a subject line in what an instruction did, a
+	// note taken from a page). Like the transcript, it can't drive a terminal or reorder
+	// what the owner sees, on any surface.
+	for i := range out {
+		out[i].Text, out[i].Detail = textsafe.Display(out[i].Text), textsafe.Display(out[i].Detail)
+	}
 	return out, err
 }
 

@@ -108,10 +108,15 @@ struct PanelView: View {
                     ForEach(model.lines) { line in
                         Text(line.text)
                             .font(.callout)
-                            .foregroundStyle(line.who == .problem ? Theme.critical : line.who == .owner ? Theme.secondary : Color.primary)
+                            .foregroundStyle(line.who == .owner ? Theme.secondary : Color.primary)
                             .frame(maxWidth: .infinity, alignment: line.who == .owner ? .trailing : .leading)
                             .textSelection(.enabled)
                             .id(line.id)
+                    }
+                    if let problem = model.problem {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout).foregroundStyle(Theme.critical)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }

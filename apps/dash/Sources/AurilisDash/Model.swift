@@ -3,8 +3,8 @@ import Foundation
 
 /// One line in the panel's conversation.
 struct Line: Identifiable {
-    enum Who { case owner, assistant, daemon, problem }
-    let id = UUID()
+    enum Who { case owner, assistant, daemon }
+    var id: Int
     var who: Who
     var text: String
 }
@@ -18,7 +18,10 @@ struct Line: Identifiable {
 final class Model: ObservableObject {
     @Published var status: Status?
     @Published var approvals: [Approval] = []
+    /// The conversation as the daemon keeps it: what was said on any surface, not only here.
     @Published var lines: [Line] = []
+    /// The last thing that went wrong here, until the next message is sent.
+    @Published var problem: String?
     @Published var draft = ""
     @Published var busy = false
     /// Why there is no connection, in words the owner can act on; nil while connected.
@@ -32,8 +35,8 @@ final class Model: ObservableObject {
 
     init() {
         connect()
-        // Status and approvals change without the app being told (an approval lapses, a
-        // job fails), so they are re-read on a slow timer; the same tick reconnects.
+        // The daemon says when something changes (`watch`). The timer is for reconnecting,
+        // and a slow re-read in case a change was missed.
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -50,13 +53,16 @@ final class Model: ObservableObject {
                 let c = try ControlClient(path: path)
                 c.onMessage = { [weak self] m in Task { @MainActor in self?.heard(m) } }
                 c.onClose = { [weak self] in Task { @MainActor in self?.dropped() } }
+                c.onChange = { [weak self] what in Task { @MainActor in self?.changed(what) } }
                 try c.send(.listen)
+                try c.send(.watch)
                 Task { @MainActor in
                     guard let self else { return }
                     self.client = c
                     self.offline = nil
                     self.name = c.hello.name
                     self.refresh()
+                    self.reload()
                 }
             } catch {
                 Task { @MainActor in self?.offline = error.localizedDescription }
@@ -71,9 +77,26 @@ final class Model: ObservableObject {
         offline = "The daemon went away. Trying again every few seconds."
     }
 
+    /// Something the daemon said unprompted. It is in the transcript, so that is read again.
     private func heard(_ m: Message) {
-        lines.append(Line(who: .daemon, text: m.text))
+        reload()
         refresh()
+    }
+
+    /// The daemon named something that changed; it is asked for again.
+    private func changed(_ what: String) {
+        if what == "transcript" { reload() } else { refresh() }
+    }
+
+    /// Reads the conversation again. A line that asks for an approval is left out: the
+    /// panel shows what is waiting, with its buttons.
+    func reload() {
+        run({ c -> [AurilisKit.Line] in try c.send(.history(max: 60)) }) { [weak self] said in
+            guard let self else { return }
+            self.lines = said.filter { $0.about != "approval" }.enumerated().map { i, l in
+                Line(id: i, who: l.who == "owner" ? .owner : l.who == "assistant" ? .assistant : .daemon, text: l.text)
+            }
+        }
     }
 
     /// Runs a command off the main thread and delivers its result, or the error as a line.
@@ -86,7 +109,7 @@ final class Model: ObservableObject {
             } catch {
                 Task { @MainActor in
                     self?.busy = false
-                    self?.lines.append(Line(who: .problem, text: error.localizedDescription))
+                    self?.problem = error.localizedDescription
                 }
             }
         }
@@ -104,10 +127,12 @@ final class Model: ObservableObject {
         guard !text.isEmpty, !busy, client != nil else { return }
         draft = ""
         busy = true
-        lines.append(Line(who: .owner, text: text))
-        run({ c -> TextReply in try c.send(.say(text)) }) { [weak self] reply in
+        problem = nil
+        // Shown at once; the transcript, read again when the turn is done, has it for good.
+        lines.append(Line(id: lines.count, who: .owner, text: text))
+        run({ c -> TextReply in try c.send(.say(text)) }) { [weak self] _ in
             self?.busy = false
-            self?.lines.append(Line(who: .assistant, text: reply.text))
+            self?.reload()
             self?.refresh()
         }
     }
@@ -116,9 +141,10 @@ final class Model: ObservableObject {
     /// the code; otherwise the owner answers on the device that was shown it.
     func answer(_ code: String, approve: Bool) {
         busy = true
-        run({ c -> TextReply in try c.send(approve ? .approve(code) : .deny(code)) }) { [weak self] reply in
+        problem = nil
+        run({ c -> TextReply in try c.send(approve ? .approve(code) : .deny(code)) }) { [weak self] _ in
             self?.busy = false
-            self?.lines.append(Line(who: .assistant, text: reply.text))
+            self?.reload()
             self?.refresh()
         }
     }

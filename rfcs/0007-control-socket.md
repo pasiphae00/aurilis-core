@@ -64,7 +64,8 @@ Replies carry `type`: `result` (with `data`), `error` (with `error`), `message` 
    `reminders`. `status` lists the kinds. A surface lists, adds to and deletes from a kind
    without knowing the module behind it; a kind that can't be added to or deleted from
    says so. These are the owner's own acts, with no model in between, so none asks for
-   approval.
+   approval. A record can hold a stranger's words; the daemon sends its text with
+   control and bidi characters removed, as it does the transcript.
 9a. **A record's actions.** A record MAY list actions the owner can take on it (`pause`,
     `resume`, `switch_on`): lower-case words a surface shows as buttons without knowing
     what they mean. `record_act` does one. Like adding and deleting, it is the owner's

@@ -38,9 +38,9 @@ of it and only a server holding that certificate is trusted. Save the copy once,
 Bridge running:
 
     python3 mail.py --proton-bridge --tls-cert /path/to/cert.pem --fetch-cert
- It
-is not skipped for a local address: any program on the machine can listen on Bridge's
-port, and the sign-in would hand it the password.
+
+The check is not skipped for a local address: any program on the machine can listen on
+Bridge's port, and the sign-in would hand it the password.
 
 The password is read from the file the daemon hands over, each time it is needed. It is
 never printed, and it is the only thing here that is secret.
@@ -685,6 +685,12 @@ def call(mail, name, args):
         return "the mail server couldn't be reached", True
     except (ValueError, TypeError):
         return "the input wasn't understood: check the field types", True
+    except Exception:  # a message or an answer too broken for the code above
+        # Said plainly, and the program carries on: stopping here would look to the
+        # daemon like a call cut off halfway.
+        if name in ("send", "move"):
+            return "something went wrong inside the mail extension; whether the %s happened isn't known" % name, True
+        return "something went wrong inside the mail extension; nothing was changed", True
 
 
 def serve(mail, lines, out):

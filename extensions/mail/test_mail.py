@@ -372,6 +372,9 @@ class MailTest(unittest.TestCase):
         self.assertTrue(err and "aurilis secret set mail_password" in text, text)
         text, err = self.call("search", days="soon")
         self.assertEqual((text, err), ("the input wasn't understood: check the field types", True))
+        # Trouble nothing above foresaw is said plainly; it doesn't stop the program.
+        text, err = mail.call(self.mail, "search", ["not", "an", "object"])
+        self.assertTrue(err and "something went wrong" in text and "nothing was changed" in text, text)
 
     def test_protocol(self):
         lines = [json.dumps(m) for m in [
