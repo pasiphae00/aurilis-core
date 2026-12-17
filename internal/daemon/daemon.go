@@ -311,7 +311,9 @@ func (d *Daemon) ask(ctx context.Context, client llm.Client, tier, purpose, syst
 	defer cancel()
 	res, err := client.Complete(ctx, &llm.Request{
 		Purpose: purpose, Model: d.cfg.Tier(tier), MaxTokens: 500, System: system,
-		Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.TextBlock(prompt)}}},
+		// What is asked about came from outside (a message, an instruction's text): no
+		// model reads a saved credential in it (RFC 0012, rule 9).
+		Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.TextBlock(d.secrets.Scrub(prompt))}}},
 		Format:   &llm.Format{Schema: schema},
 	})
 	if err != nil {

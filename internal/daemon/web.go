@@ -35,7 +35,8 @@ var transcriptMigrations = []string{
 func (d *Daemon) record(ctx context.Context, who, text string) { d.recordAbout(ctx, who, text, "") }
 
 func (d *Daemon) recordAbout(ctx context.Context, who, text, about string) {
-	text = textsafe.Display(text)
+	// A credential's value is never in the database (RFC 0012, rule 4), whoever said it.
+	text = textsafe.Display(d.secrets.Scrub(text))
 	if _, err := d.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO transcript(at, who, text, about) VALUES(?, ?, ?, ?)`, store.Millis(time.Now()), who, text, about); err != nil {
 		d.log.Error("daemon: transcript", "error", err)
 	}

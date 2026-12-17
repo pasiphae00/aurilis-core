@@ -60,6 +60,10 @@ func Open(dir string) (*Store, error) {
 		if !e.Type().IsRegular() || !ValidName(e.Name()) {
 			continue
 		}
+		// One copied in by hand, or left by a looser umask, is tightened here.
+		if err := os.Chmod(filepath.Join(dir, e.Name()), 0o600); err != nil {
+			return nil, fmt.Errorf("secret: %w", err)
+		}
 		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
 			return nil, fmt.Errorf("secret: %s can't be read: %w", e.Name(), err)
@@ -187,10 +191,22 @@ func (s *Store) Share(dir string, names []string) error {
 func (s *Store) Scrub(text string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	names := make([]string, 0, len(s.values))
 	for name, v := range s.values {
 		if len(v) >= minScrub && strings.Contains(text, v) {
-			text = strings.ReplaceAll(text, v, "[credential "+name+" removed]")
+			names = append(names, name)
 		}
+	}
+	// Longest first: when one credential holds another, removing the shorter first would
+	// leave the rest of the longer one behind.
+	sort.Slice(names, func(i, j int) bool {
+		if a, b := len(s.values[names[i]]), len(s.values[names[j]]); a != b {
+			return a > b
+		}
+		return names[i] < names[j]
+	})
+	for _, name := range names {
+		text = strings.ReplaceAll(text, s.values[name], "[credential "+name+" removed]")
 	}
 	return text
 }

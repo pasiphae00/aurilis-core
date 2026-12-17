@@ -83,3 +83,21 @@ func ls(t *testing.T, dir string) string {
 	}
 	return strings.Join(names, " ")
 }
+
+func TestScrubRemovesTheLongerCredentialWhole(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("short", "hunter2hunter2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("long", "hunter2hunter2-and-the-rest"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ { // map order varies
+		if got := s.Scrub("it is hunter2hunter2-and-the-rest."); strings.Contains(got, "the-rest") {
+			t.Fatalf("part of a credential was left: %q", got)
+		}
+	}
+}

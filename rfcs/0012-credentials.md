@@ -39,7 +39,9 @@ This says how the owner gives them, where they are kept, and who gets to hold on
 
 9. Before the model reads a tool's result or error, the outcome of an approved action, or
    a message from the owner, every saved credential found in it is replaced with its name.
-   The same is done before an owner's message is written to the transcript.
+   The same is done to what a standing instruction's question is asked about
+   (RFC 0015), and to every line before it is written to the transcript, whoever said
+   it. When one credential contains another, the longer is replaced first.
 10. Rule 9 is a net, not the fence. The fence is rule 3 and RFC 0011: nothing is supposed
     to hand a credential over. The net catches the extension that prints one in an error
     and the owner who pastes one into the chat. It can't catch a credential that has been
