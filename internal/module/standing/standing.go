@@ -105,7 +105,7 @@ type Engine struct{ d Deps }
 
 type createIn struct {
 	Source      string          `json:"source" jsonschema:"description=Where the items come from: the name of the extension that reports them\\, such as mail."`
-	From        string          `json:"from" jsonschema:"description=The sender to match: a whole address (news@shop.example.com) or a domain (shop.example.com)\\, which also matches its subdomains."`
+	From        string          `json:"from" jsonschema:"description=The sender to match: a whole address (news@shop.example.com)\\, a domain (shop.example.com)\\, which also matches its subdomains\\, or the start of an address with * before the @ (news_at_shop_com_*@relay.example.com) for a sender whose mail comes through a relay that adds something different each time."`
 	Question    string          `json:"question,omitempty" jsonschema:"description=Optional. A yes-or-no question a small model answers about each item from that sender\\, reading its sender\\, subject and opening text: 'Is this a promotion or advertisement\\, and not about an order\\, delivery or account?'. Only items it answers yes to are acted on. Word it so that yes means act. Leave it out when every item from the sender should be acted on."`
 	Tell        bool            `json:"tell,omitempty" jsonschema:"description=True to tell the owner about each matching item\\, in place of calling a tool. Then leave tool and input out."`
 	Tool        string          `json:"tool,omitempty" jsonschema:"description=The tool to call for each matching item. Only tools the owner's configuration allows for this are accepted."`
@@ -126,12 +126,14 @@ type listIn struct{}
 var (
 	addressRe = regexp.MustCompile(`^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$`)
 	domainRe  = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)+$`)
+	// startRe is the start of an address, at least a few characters of it, at one domain.
+	startRe = regexp.MustCompile(`^[a-z0-9._%+-]{4,}\*@[a-z0-9-]+(\.[a-z0-9-]+)+$`)
 )
 
 func (in *createIn) Validate() error {
 	in.From = strings.ToLower(strings.TrimSpace(in.From))
-	if !addressRe.MatchString(in.From) && !domainRe.MatchString(in.From) {
-		return fmt.Errorf("from must be an address or a domain, like news@shop.example.com or shop.example.com")
+	if !addressRe.MatchString(in.From) && !domainRe.MatchString(in.From) && !startRe.MatchString(in.From) {
+		return fmt.Errorf("from must be an address, a domain, or the start of an address (at least 4 characters) with * before the @: news@shop.example.com, shop.example.com or news_at_shop_*@relay.example.com")
 	}
 	in.Question = strings.TrimSpace(textsafe.OneLine(in.Question))
 	if len(in.Question) > maxAsk {
@@ -151,9 +153,14 @@ func (in *createIn) Validate() error {
 	return nil
 }
 
-// matches reports whether mail from sender is covered by want, an address or a domain.
+// matches reports whether mail from sender is covered by want: an address, the start of
+// one, or a domain.
 func matches(want, sender string) bool {
 	sender = strings.ToLower(strings.TrimSpace(sender))
+	if start, at, ok := strings.Cut(want, "*@"); ok {
+		local, domain, isAddress := strings.Cut(sender, "@")
+		return isAddress && domain == at && strings.HasPrefix(local, start)
+	}
 	if strings.Contains(want, "@") {
 		return sender == want
 	}

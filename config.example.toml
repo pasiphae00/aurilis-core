@@ -256,7 +256,8 @@ show_codes = true           # show approval codes to clients of the socket. Set 
 #
 # You say it once in the chat and approve it once. From then on the daemon does it by
 # itself as mail arrives, with no question each time. It matches on the address the mail
-# really came from.
+# really came from: a whole address, a domain, or the start of an address (for a shop
+# whose mail reaches you through a relay such as a "hide my email" service).
 #
 # An instruction can also carry one yes-or-no question ("is this a promotion, and not
 # about an order?"). A small model ([tiers] above) answers it for each message from that

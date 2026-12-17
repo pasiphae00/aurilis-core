@@ -68,7 +68,9 @@ sometimes be wrong, and sometimes be lied to.
    the worst case has to be one the owner can put right.
 10. Conditions checked by code are checked first, and the model is asked only about
     items that passed them. A sender is matched on the address the mail came from, not
-    on the name shown beside it.
+    on the name shown beside it: the whole address, a domain and its subdomains, or the
+    start of an address at one domain. The last is for a sender whose mail comes through
+    a relay that gives it a different address each time.
 
 ## Hearing about things
 

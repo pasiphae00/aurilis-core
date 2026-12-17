@@ -138,7 +138,11 @@ func TestOnlyWhatTheOwnerAllowed(t *testing.T) {
 		`{"source":"mail","from":"shop.example.com","tool":"mail_send","input":{}}`:                  "may only call: mail_move",
 		`{"source":"calendar","from":"shop.example.com","tool":"mail_move","input":{}}`:              "allows no tool",
 		`{"source":"mail","from":"shop.example.com","tool":"mail_move","input":{"ids":[3]}}`:         `leave "ids" out`,
-		`{"source":"mail","from":"everyone","tool":"mail_move","input":{}}`:                          "an address or a domain",
+		`{"source":"mail","from":"everyone","tool":"mail_move","input":{}}`:                          "an address, a domain",
+		`{"source":"mail","from":"*@relay.example.com","tool":"mail_move","input":{}}`:               "an address, a domain",
+		`{"source":"mail","from":"a*@relay.example.com","tool":"mail_move","input":{}}`:              "an address, a domain",
+		`{"source":"mail","from":"news_*_x@relay.example.com","tool":"mail_move","input":{}}`:        "an address, a domain",
+		`{"source":"mail","from":"news_at_shop_*@*.example.com","tool":"mail_move","input":{}}`:      "an address, a domain",
 		`{"source":"mail","from":"shop.example.com","tool":"mail_move","input":"to the trash"}`:      "JSON object",
 		`{"source":"mail","from":"shop.example.com","tool":"mail_move","input":{},"then":"forward"}`: "unknown field",
 	} {
@@ -421,5 +425,22 @@ func TestPausingAndResuming(t *testing.T) {
 	}
 	if _, err := w.run("standing_resume", `{"id":1}`); err == nil {
 		t.Error("resumed a stopped instruction")
+	}
+}
+
+func TestTheStartOfARelayedAddress(t *testing.T) {
+	for sender, want := range map[string]bool{
+		"news_at_shop_com_x7k2@relay.example.com":      true,
+		"News_At_Shop_Com_other@Relay.Example.com":     true,
+		"news_at_shop_com_@relay.example.com":          true,
+		"orders_at_shop_com_x7k2@relay.example.com":    false,
+		"news_at_shop_com_x7k2@evil.example":           false,
+		"news_at_shop_com_x7k2@sub.relay.example.com":  false,
+		"news_at_shop_com_x@relay.example.com@evil.ex": false,
+		"relay.example.com":                            false,
+	} {
+		if got := matches("news_at_shop_com_*@relay.example.com", sender); got != want {
+			t.Errorf("%s: matched = %v, want %v", sender, got, want)
+		}
 	}
 }
