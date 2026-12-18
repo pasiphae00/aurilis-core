@@ -89,6 +89,10 @@ Each of these is an extension unless it turns out to need the engine's tables.
   chat. It needs a client to have an identity (RFC 0007, "Not built"). A messaging
   channel (Signal, iMessage) is then an optional adapter that feeds `agent.Receive` and
   reads the outbox, with `show_codes` per channel.
+- **Native apps on other devices** (RFC 0017, draft). The Mac app talks to a daemon on its
+  own machine. Apps that run anywhere else need pairing, a key per device and permissions
+  per device. Like the phone, this needs a client to have an identity. First to try: a
+  rabbit r1, a dedicated device with a push-to-talk button, reaching a server over Causeway.
 - **Voice.** A spoken message transcribed on the owner's machine. A transcript the
   recogniser was unsure of is marked, shown as such, and never acted on; it does not
   count as something the owner typed.
@@ -160,8 +164,7 @@ Each of these is an extension unless it turns out to need the engine's tables.
 
 Things the earlier system did that are not assumed to belong here. Any of them can be
 built on the engine; none shapes it. Travel and money; fleet health; published pages; a
-signed device API for native apps off the machine (RFC 0007, "Future"); a hosting front
-door (RFC 0010, "Not built").
+hosting front door (RFC 0010, "Not built").
 
 The assistant changing its own code is not planned in that form. An assistant that
 rewrites and restarts the program it runs in races with itself, and its guards are in

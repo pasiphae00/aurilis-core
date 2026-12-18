@@ -104,6 +104,5 @@ Replies carry `type`: `result` (with `data`), `error` (with `error`), `message` 
 ## Future
 
 Browsers on other devices use the web surface (RFC 0008). Native apps off the machine
-will want more than network identity. The intended design is HTTP on the
-private network only, with every request signed by a device key held in the Secure Enclave,
-a short time window and a nonce table. That is not built and gets its own RFC.
+will want more than network identity: each device proves a key of its own, whatever network
+carries it. The proposed design is RFC 0017 (draft). None of it is built.
