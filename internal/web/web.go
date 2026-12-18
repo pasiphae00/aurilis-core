@@ -639,9 +639,10 @@ func (s *Server) answer(approve bool) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), turnTime)
 		defer cancel()
-		// The page's form ticks items; fewer than all of them is a pick.
+		// The page's form ticks items; fewer than all of them is a pick. One action
+		// alone has nothing to tick: its form sends the count and no items.
 		pick := in["pick"]
-		if items := r.PostForm["item"]; approve && pick == "" && in["of"] != "" {
+		if items := r.PostForm["item"]; approve && pick == "" && in["of"] != "" && in["of"] != "1" {
 			if len(items) == 0 {
 				s.fail(w, r, http.StatusBadRequest, errors.New("tick at least one, or decline"), s.opsPage)
 				return

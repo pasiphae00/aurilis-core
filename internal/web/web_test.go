@@ -323,6 +323,8 @@ func TestSurface(t *testing.T) {
 	for body, want := range map[string]string{
 		"code=K7RA&of=3&item=1&item=3":        "K7RA only 1 3",
 		"code=K7RA&of=3&item=1&item=2&item=3": "K7RA",
+		// One action alone, as the page's form sends it: nothing to tick.
+		"code=K7RA&of=1": "K7RA",
 	} {
 		b.answers = nil
 		if w := do(t, h, "POST", "/ops/approve", c, nil, body); w.Code != 200 || len(b.answers) != 1 || b.answers[0] != want {
