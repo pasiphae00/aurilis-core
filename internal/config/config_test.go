@@ -43,13 +43,18 @@ lapse = "24h"
 [guard.policy]
 enabled = false
 `)
-	if err != nil || c.Modes["smart"].Lapse.D() != 24*time.Hour || len(c.Modes) != 2 || c.Guard.Policy.Enabled || !c.Guard.Facts.Enabled {
+	// The file's modes join the built-in ones; one of the same name replaces it whole.
+	if err != nil || c.Modes["smart"].Lapse.D() != 24*time.Hour || c.Modes["smart"].Effort != "" || c.Modes["fast"].Speed != "fast" || len(c.Modes) != 3 || c.Guard.Policy.Enabled || !c.Guard.Facts.Enabled {
 		t.Fatalf("file: %+v %v", c, err)
+	}
+	if c, err := load(t, "[modes.fast]\ndisabled = true"); err != nil || len(c.Modes) != 2 || c.Modes["smart"].Model != "claude-fable-5-2" {
+		t.Fatalf("a built-in mode taken away: %+v %v", c.Modes, err)
 	}
 	for body, want := range map[string]string{
 		"[assistant]\nnmae = \"x\"":                             "unknown setting: assistant.nmae",
 		"[assistant]\ntimezone = \"Mars/Olympus\"":              "timezone",
 		"[assistant]\ndefault_mode = \"turbo\"":                 "default_mode",
+		"[modes.standard]\ndisabled = true":                     "default_mode",
 		"[modes.standard]\nmodel = \"m\"\nlapse = \"1h\"":       "can't have a lapse",
 		"[modes.standard]\nmodel = \"m\"\neffort = \"extreme\"": "effort",
 	} {

@@ -21,8 +21,17 @@ how long the mode lasts before the conversation returns to the default.
 7. Model ids appear only in configuration and its defaults. Code MUST NOT branch on a model
    id.
 
-The default configuration has one mode, `standard`: `claude-opus-5-5`, medium effort,
-fallbacks on. Guards default to `claude-haiku-5-5`.
+7a. The owner's configured modes are added to the built-in ones. One with a built-in's
+   name replaces it whole; a built-in mode is taken away with `disabled = true`.
+
+Three modes are built in. `standard`, the default: `claude-opus-5-5`, medium effort.
+`smart`: `claude-fable-5-2`, high effort, lapsing after four hours. `fast`:
+`claude-opus-5-5` at fast output speed, lapsing after an hour. All have fallbacks on.
+
+Not built: choosing the mode for the owner. Today the owner picks, and a turn nobody is
+waiting on asks for a tier (RFC 0013). The engine choosing per turn (a harder question
+gets the stronger model, a quick one the quicker) would sit above modes: the owner's
+explicit choice MUST still win, and what a mode may cost MUST still be the owner's to cap. Guards default to `claude-haiku-5-5`.
 
 ## The provider boundary
 

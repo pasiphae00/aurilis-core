@@ -128,7 +128,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("no opening context: %q", first)
 	}
 
-	if got := run("mode"); !strings.Contains(got, "standard (claude-opus-5-5)") || !strings.Contains(got, "modes: standard, smart") {
+	if got := run("mode"); !strings.Contains(got, "standard (claude-opus-5-5)") || !strings.Contains(got, "modes: standard, fast, smart") {
 		t.Errorf("mode = %q", got)
 	}
 	if got := run("mode", "smart", "--hours", "2"); !strings.Contains(got, "smart (big) until ") {

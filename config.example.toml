@@ -30,10 +30,25 @@ default_mode = "standard"   # which of the [modes] below a conversation normally
 # ---------------------------------------------------------------------------------------
 # Modes: which model the conversation runs on (RFC 0002)
 #
-# Switch with `aurilis mode NAME`, or by asking in the chat. Only you can switch: text in
-# an email or a web page can't.
+# Switch with `aurilis mode NAME`, from the web page, or by asking in the chat ("go fast
+# for a bit", "think harder about this"). Only you can switch: text in an email, a web
+# page or a scheduled task can't. `aurilis mode` shows which is on.
 #
-# Defining any [modes.*] here replaces the whole built-in list, so keep `standard`.
+# Three are built in, and need nothing here:
+#
+#   standard   claude-opus-5-5, medium effort. The default.
+#   smart      claude-fable-5-2, high effort. For hard things. Back to standard after 4h.
+#   fast       claude-opus-5-5 at fast output speed: the same answers, sooner, at a higher
+#              price. Back to standard after 1h.
+#
+#   aurilis mode smart              # until its lapse
+#   aurilis mode fast --hours 2     # for this long instead
+#   aurilis mode standard           # back now
+#
+# A [modes.NAME] here adds a mode, or replaces the built-in one of that name whole. To
+# take a built-in mode away:  [modes.fast]  disabled = true
+#
+# Today you choose the mode. Choosing one for you, turn by turn, is planned (RFC 0002).
 # ---------------------------------------------------------------------------------------
 
 [modes.standard]
@@ -43,22 +58,28 @@ effort = "medium"           # how hard it thinks: "low", "medium", "high", "xhig
 fallbacks = true            # if the model declines a request, let the provider answer it
                             # with another model instead of failing
 
-# The other settings a mode can have, shown in examples. None of these modes exists
-# unless you uncomment it.
+# The other settings a mode can have, shown as the built-in modes are defined and one
+# more. Uncomment to change one.
 #
 # [modes.smart]
 # model = "claude-fable-5-2"
 # effort = "high"
+# fallbacks = true
 # lapse = "4h"              # go back to the default mode after this long. A mode that
 #                           # costs more should have one, so a forgotten switch isn't a
 #                           # bill. The default mode can't have a lapse.
 #
 # [modes.fast]
-# model = "claude-opus-5-5"
+# model = "claude-opus-5-5" # fast speed needs a model that offers it
+# effort = "medium"
 # speed = "fast"            # "standard" (the default) or "fast": quicker output at a
 #                           # higher price. Used only while you are waiting for a reply;
-#                           # background work always runs at standard speed.
+#                           # background work always runs at standard speed. If fast
+#                           # capacity runs out, replies come at standard speed for ten
+#                           # minutes and nothing fails.
+# fallbacks = true
 # lapse = "1h"
+# disabled = true           # take this mode away: it can't be switched to
 #
 # [modes.thrifty]
 # model = "claude-sonnet-5-5"

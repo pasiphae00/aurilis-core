@@ -72,6 +72,7 @@ type Mode struct {
 	Advisor   string   `toml:"advisor"`   // a stronger model consulted mid-turn; "" for none
 	Fallbacks bool     `toml:"fallbacks"` // re-serve a declined request on another model
 	Lapse     Duration `toml:"lapse"`     // back to the default mode after this long
+	Disabled  bool     `toml:"disabled"`  // takes a built-in mode away
 }
 
 // Alerts is when the daemon says things to the owner unprompted (RFC 0016).
@@ -207,6 +208,10 @@ func Default() Config {
 		Assistant: Assistant{Name: "Aurilis", Timezone: "UTC", DefaultMode: "standard"},
 		Modes: map[string]Mode{
 			"standard": {Model: "claude-opus-5-5", Effort: "medium", Fallbacks: true},
+			// The two the owner reaches for by name. Both cost more than standard, so
+			// both lapse back to it.
+			"smart": {Model: "claude-fable-5-2", Effort: "high", Fallbacks: true, Lapse: Duration(4 * time.Hour)},
+			"fast":  {Model: "claude-opus-5-5", Effort: "medium", Speed: "fast", Fallbacks: true, Lapse: Duration(time.Hour)},
 		},
 		Tiers:  Tiers{Small: "claude-haiku-5-5"},
 		Alerts: Alerts{Repeat: Duration(10 * time.Minute), Repeats: 6},
@@ -267,12 +272,15 @@ func Load(env func(string) string) (Config, error) {
 	if path == "" {
 		path = filepath.Join(home, "config.toml")
 	}
-	// A file's [modes] replaces the default set rather than adding to it.
+	// A file's [modes] are added to the built-in ones. One with a built-in's name takes
+	// its place whole, settings it doesn't give included.
 	var probe struct {
 		Modes map[string]toml.Primitive `toml:"modes"`
 	}
-	if _, err := toml.DecodeFile(path, &probe); err == nil && len(probe.Modes) > 0 {
-		cfg.Modes = nil
+	if _, err := toml.DecodeFile(path, &probe); err == nil {
+		for name := range probe.Modes {
+			delete(cfg.Modes, name)
+		}
 	}
 	md, err := toml.DecodeFile(path, &cfg)
 	switch {
@@ -287,6 +295,11 @@ func Load(env func(string) string) (Config, error) {
 			}
 			sort.Strings(keys)
 			return cfg, fmt.Errorf("config: %s: unknown setting%s: %s", path, plural(len(keys)), strings.Join(keys, ", "))
+		}
+	}
+	for name, m := range cfg.Modes {
+		if m.Disabled {
+			delete(cfg.Modes, name)
 		}
 	}
 	if cfg.Control.Socket == "" {
