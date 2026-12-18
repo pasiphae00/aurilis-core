@@ -657,7 +657,11 @@ func (e *engine) run(ctx context.Context, t Task) error {
 		return err
 	}
 	reply := strings.TrimSpace(out.Reply)
-	quiet := reply == "" || strings.EqualFold(strings.Trim(reply, ".!\"' \n"), Nothing)
+	// A model sometimes says why before the word. A reply that ends on the word alone
+	// is still nothing to report: the reasons were for itself.
+	lines := strings.Split(reply, "\n")
+	quiet := reply == "" || strings.EqualFold(strings.Trim(lines[len(lines)-1], ".!\"'*` "), Nothing) ||
+		strings.EqualFold(strings.Trim(lines[0], ".!\"'*` "), Nothing)
 	parts := out.Notices
 	if !quiet {
 		parts = append([]string{reply}, parts...)

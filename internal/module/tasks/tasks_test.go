@@ -136,12 +136,12 @@ func TestARunWithNothingToReportSaysNothing(t *testing.T) {
 	if _, err := w.run("task_create", `{"name":"watch","text":"Check the thing.","every_minutes":60,"alert":"urgent"}`); err != nil {
 		t.Fatal(err)
 	}
-	for _, quiet := range []string{"NOTHING", " nothing.\n", ""} {
+	for _, quiet := range []string{"NOTHING", " nothing.\n", "", "Current time is outside the window.\n\nNOTHING", "NOTHING\n\n(No new mail.)"} {
 		w.reply = func() (Outcome, error) { return Outcome{Reply: quiet}, nil }
 		w.now = w.now.Add(time.Hour)
 		w.tick()
 	}
-	if len(w.ran) != 3 || len(w.sent) != 0 {
+	if len(w.ran) != 5 || len(w.sent) != 0 {
 		t.Fatalf("ran %d, sent %+v", len(w.ran), w.sent)
 	}
 	if got := w.records(); !strings.Contains(got, "last run: nothing to report") {

@@ -33,8 +33,12 @@ struct PanelView: View {
             header
             if let why = model.offline {
                 Text(why).font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             } else {
-                if !model.approvals.isEmpty { approvals }
+                Divider()
+                // What is waiting scrolls in its own space, however long it is: all of
+                // it can be read before it is approved, and the panel keeps its size.
+                if !model.approvals.isEmpty { ScrollView { approvals }.frame(maxHeight: 230) }
                 conversation
                 composer
             }
@@ -48,7 +52,9 @@ struct PanelView: View {
             }
         }
         .padding(14)
-        .frame(width: 380)
+        // One size, always. A menu-bar panel that changes size after it opens comes
+        // away from the menu bar.
+        .frame(width: 380, height: 560)
     }
 
     private var header: some View {
@@ -124,7 +130,7 @@ struct PanelView: View {
                     }
                 }
             }
-            .frame(height: 320)
+            .frame(minHeight: 120, maxHeight: .infinity)
             // The newest is what is shown: when the panel opens, and whenever what was
             // said changes, even if the number of lines kept doesn't.
             .defaultScrollAnchor(.bottom)

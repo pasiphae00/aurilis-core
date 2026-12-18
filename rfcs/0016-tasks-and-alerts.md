@@ -74,7 +74,8 @@ and the level its reports go at.
 12. What a run is told is built by code: the task's number and name, that nobody is there
     to answer a question, the instructions, and how its reply is used.
 13. A run's reply is sent to the owner at the task's level, under the task's name. A run
-    that replies with the one word that means "nothing to report" sends nothing. That is
+    that replies with the one word that means "nothing to report" sends nothing, and so
+    does one whose reply begins or ends with a line that is only that word. That is
     the default, and what makes a frequent task bearable.
 14. An approval a run asks for is sent to the owner as a request like any other, whatever
     the task's level.
